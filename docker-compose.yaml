@@ -1,8 +1,19 @@
+# Rotation des logs commune à tous les services (évite que les logs JSON
+# grossissent sans limite et dégradent les I/O disque / le démarrage).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postiz:
-    image: ghcr.io/gitroomhq/postiz-app:latest
+    # Version épinglée (= digest de :latest au 2026-12-18) : pas de pull/migration
+    # surprise au démarrage. Mettre à jour volontairement en changeant le tag.
+    image: ghcr.io/gitroomhq/postiz-app:v2.30.0
     container_name: postiz
-    restart: always
+    restart: unless-stopped
+    logging: *default-logging
     environment:
       # === Required Settings
       MAIN_URL: "${MAIN_URL}"
@@ -15,6 +26,7 @@ services:
       TEMPORAL_ADDRESS: "temporal:7233"
       IS_GENERAL: 'true'
       DISABLE_REGISTRATION: 'true'
+      DISABLE_IMAGE_COMPRESSION: 'true'
       RUN_CRON: 'true'
 
       # === Storage Settings
@@ -36,8 +48,8 @@ services:
       X_API_SECRET: ''
       LINKEDIN_CLIENT_ID: ''
       LINKEDIN_CLIENT_SECRET: ''
-      REDDIT_CLIENT_ID: ''
-      REDDIT_CLIENT_SECRET: ''
+      REDDIT_CLIENT_ID: "${REDDIT_CLIENT_ID:-}"
+      REDDIT_CLIENT_SECRET: "${REDDIT_CLIENT_SECRET:-}"
       GITHUB_CLIENT_ID: ''
       GITHUB_CLIENT_SECRET: ''
       BEEHIIVE_API_KEY: ''
@@ -46,10 +58,10 @@ services:
       THREADS_APP_SECRET: "${THREADS_APP_SECRET}"
       FACEBOOK_APP_ID: "${FACEBOOK_APP_ID}"
       FACEBOOK_APP_SECRET: "${FACEBOOK_APP_SECRET}"
-      YOUTUBE_CLIENT_ID: ''
-      YOUTUBE_CLIENT_SECRET: ''
-      TIKTOK_CLIENT_ID: ''
-      TIKTOK_CLIENT_SECRET: ''
+      YOUTUBE_CLIENT_ID: "${YOUTUBE_CLIENT_ID:-}"
+      YOUTUBE_CLIENT_SECRET: "${YOUTUBE_CLIENT_SECRET:-}"
+      TIKTOK_CLIENT_ID: "${TIKTOK_CLIENT_ID:-}"
+      TIKTOK_CLIENT_SECRET: "${TIKTOK_CLIENT_SECRET:-}"
       PINTEREST_CLIENT_ID: "${PINTEREST_CLIENT_ID}"
       PINTEREST_CLIENT_SECRET: "${PINTEREST_CLIENT_SECRET}"
       DRIBBBLE_CLIENT_ID: ''
@@ -98,6 +110,7 @@ services:
 
       # === Developer Settings
       NX_ADD_PLUGINS: false
+      NEXT_TELEMETRY_DISABLED: '1'
 
       # === Short Link Service Settings (Optional - leave blank if unused)
       # DUB_TOKEN: ""
@@ -119,12 +132,16 @@ services:
     networks:
       - postiz-network
       - temporal-network
+    # Sain uniquement quand le frontend (/) ET l'API (/api/) répondent via nginx.
+    # start_interval : sonde toutes les 2 s pendant le boot -> "ready" dès que
+    # c'est prêt, au lieu d'attendre le prochain tick de 30 s.
     healthcheck:
-      test: ["CMD", "node", "-e", "const r=require('http').get('http://localhost:5000/',res=>process.exit(res.statusCode<500?0:1));r.on('error',()=>process.exit(1));r.setTimeout(4000,()=>{r.destroy();process.exit(1)})"]
+      test: ["CMD", "node", "-e", "const h=require('http');const c=p=>new Promise((ok,ko)=>{const r=h.get('http://localhost:5000'+p,s=>{s.resume();s.statusCode<500?ok():ko()});r.on('error',ko);r.setTimeout(4000,()=>{r.destroy();ko()})});Promise.all([c('/'),c('/api/')]).then(()=>process.exit(0),()=>process.exit(1))"]
       interval: 30s
       timeout: 10s
-      retries: 5
-      start_period: 120s
+      retries: 3
+      start_period: 240s
+      start_interval: 2s
     depends_on:
       postiz-postgres:
         condition: service_healthy
@@ -136,7 +153,8 @@ services:
   postiz-postgres:
     image: postgres:17-alpine
     container_name: postiz-postgres
-    restart: always
+    restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_PASSWORD: postiz-password
       POSTGRES_USER: postiz-user
@@ -150,17 +168,20 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 10s
+      start_period: 30s
+      start_interval: 1s
   postiz-redis:
     image: redis:7.2
     container_name: postiz-redis
-    restart: always
+    restart: unless-stopped
+    logging: *default-logging
     healthcheck:
       test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 5s
+      start_period: 20s
+      start_interval: 1s
     volumes:
       - postiz-redis-data:/data
     networks:
@@ -172,6 +193,7 @@ services:
     pull_policy: always
     container_name: spotlight
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - 127.0.0.1:8969:8969/tcp
     image: ghcr.io/getsentry/spotlight:latest
@@ -184,7 +206,11 @@ services:
   temporal-elasticsearch:
     container_name: temporal-elasticsearch
     image: elasticsearch:7.17.27
-    restart: always
+    restart: unless-stopped
+    logging: *default-logging
+    # Conservé : Postiz interroge la visibilité Temporal (workflow.list par
+    # postId/organizationId) pour retrouver/annuler les posts planifiés.
+    # On coupe seulement les modules ES inutiles ici (GeoIP, Machine Learning).
     environment:
       - cluster.routing.allocation.disk.threshold_enabled=true
       - cluster.routing.allocation.disk.watermark.low=512mb
@@ -193,6 +219,8 @@ services:
       - discovery.type=single-node
       - ES_JAVA_OPTS=-Xms256m -Xmx256m
       - xpack.security.enabled=false
+      - xpack.ml.enabled=false
+      - ingest.geoip.downloader.enabled=false
     networks:
       - temporal-network
     expose:
@@ -202,14 +230,16 @@ services:
       interval: 10s
       timeout: 10s
       retries: 10
-      start_period: 60s
+      start_period: 90s
+      start_interval: 2s
     volumes:
       - temporal-elasticsearch-data:/usr/share/elasticsearch/data
 
   temporal-postgresql:
     container_name: temporal-postgresql
     image: postgres:16
-    restart: always
+    restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_PASSWORD: temporal
       POSTGRES_USER: temporal
@@ -222,13 +252,15 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 10s
+      start_period: 30s
+      start_interval: 1s
     volumes:
       - temporal-postgres-data:/var/lib/postgresql/data
 
   temporal:
     container_name: temporal
-    restart: always
+    restart: unless-stopped
+    logging: *default-logging
     ports:
       - '127.0.0.1:7233:7233'
     image: temporalio/auto-setup:1.28.1
@@ -255,14 +287,19 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
-      start_period: 30s
+      start_period: 90s
+      start_interval: 2s
     volumes:
       - ./dynamicconfig:/etc/temporal/config/dynamicconfig
     labels:
       kompose.volume.type: configMap
 
+  # Outils de debug Temporal : non nécessaires à la publication, démarrés
+  # uniquement avec --profile debug (COMPOSE_ARGS="--profile debug").
   temporal-admin-tools:
+    profiles: [debug]
     container_name: temporal-admin-tools
+    logging: *default-logging
     image: temporalio/admin-tools:1.28.1-tctl-1.18.4-cli-1.4.1
     restart: on-failure
     environment:
@@ -277,9 +314,11 @@ services:
     tty: true
 
   temporal-ui:
+    profiles: [debug]
     container_name: temporal-ui
     image: temporalio/ui:2.34.0
-    restart: always
+    restart: unless-stopped
+    logging: *default-logging
     environment:
       - TEMPORAL_ADDRESS=temporal:7233
       - TEMPORAL_CORS_ORIGINS=http://127.0.0.1:3000
@@ -297,9 +336,10 @@ services:
       temporal:
         condition: service_healthy
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared:2026.12.2
     container_name: postiz-tunnel
     restart: unless-stopped
+    logging: *default-logging
     command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
     networks:
       - postiz-network
