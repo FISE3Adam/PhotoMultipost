@@ -19,16 +19,23 @@ The docker containers for Postiz are entirely configured with environment variab
 There is a [configuration reference](https://docs.postiz.com/configuration/reference) page with a list
 of configuration settings.
 
-Setup:
+### Start and stop
+
+Fill in `.env`, then:
 ```
-git clone https://github.com/gitroomhq/postiz-docker-compose
+scripts/postiz.sh            # start; prints the address once everything is ready
+scripts/postiz.sh stop       # stop; all data is kept
+scripts/postiz.sh restart | status | logs
 ```
 
-Then run:
-```
-docker compose up
-```
+The app answers at the public address of `FRONTEND_URL` (through the Cloudflare
+tunnel) and, on this computer only, at http://localhost:4007.
 
-Wait for it to load:
+### The local image
 
-Open your website on https://localhost:4007
+`postiz/` adds a few fixes to the official, pinned Postiz image (`postiz/patches/`
+holds the source changes). It is built on the first start only: about five minutes
+and 4 GB of free memory. Editing `.env` or `docker-compose.yaml` never rebuilds it.
+
+To update Postiz, change `POSTIZ_VERSION` in `postiz/Dockerfile` and the tag in
+`docker-compose.yaml`. If a patch no longer applies, the build stops there.

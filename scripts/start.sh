@@ -1,5 +1,4 @@
-#!/bin/bash
-# Conservé pour compatibilité : délègue au lanceur unique.
-# Démarre Docker Desktop si besoin, puis "docker compose up -d --wait"
-# (sans "down" préalable -> redémarrage à chaud rapide) et affiche l'URL.
-exec "$(dirname "$(readlink -f "$0")")/postiz.sh" start "$@"
+#!/usr/bin/env bash
+# Raccourci de "scripts/postiz.sh start" : peut être exécuté ou sourcé
+# (source scripts/start.sh) sans fermer ni modifier le terminal.
+bash "$(dirname "${BASH_SOURCE[0]:-$0}")/postiz.sh" start

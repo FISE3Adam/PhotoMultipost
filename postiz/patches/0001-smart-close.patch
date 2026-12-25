@@ -1,0 +1,746 @@
+diff --git a/apps/frontend/src/components/agents/agent.chat.tsx b/apps/frontend/src/components/agents/agent.chat.tsx
+index eb2591c..228d97d 100644
+--- a/apps/frontend/src/components/agents/agent.chat.tsx
++++ b/apps/frontend/src/components/agents/agent.chat.tsx
+@@ -393,6 +393,7 @@ const OpenModal: FC<{
+                   })),
+                 }))}
+                 reopenModal={() => {}}
++                unsaved={true}
+                 mutate={() => res(true)}
+               />
+             </ExistingDataContextProvider>
+diff --git a/apps/frontend/src/components/launches/generator/generator.tsx b/apps/frontend/src/components/launches/generator/generator.tsx
+index 80e262a..15174c7 100644
+--- a/apps/frontend/src/components/launches/generator/generator.tsx
++++ b/apps/frontend/src/components/launches/generator/generator.tsx
+@@ -197,6 +197,7 @@ const FirstStep: FC = (props) => {
+               date={fromUtc(load.date)}
+               reopenModal={() => ({})}
+               onlyValues={messages}
++              unsaved={true}
+             />
+           ),
+           size: '80%',
+diff --git a/apps/frontend/src/components/launches/time.table.tsx b/apps/frontend/src/components/launches/time.table.tsx
+index dabf352..66d56f4 100644
+--- a/apps/frontend/src/components/launches/time.table.tsx
++++ b/apps/frontend/src/components/launches/time.table.tsx
+@@ -9,8 +9,10 @@ import { Button } from '@gitroom/react/form/button';
+ import utc from 'dayjs/plugin/utc';
+ import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
+ // @ts-ignore
+-import useKeypress from 'react-use-keypress';
+-import { useModals } from '@gitroom/frontend/components/layout/new-modal';
++import {
++  useCloseGuard,
++  useModals,
++} from '@gitroom/frontend/components/layout/new-modal';
+ import { sortBy } from 'lodash';
+ import { usePreventWindowUnload } from '@gitroom/react/helpers/use.prevent.window.unload';
+ import { useT } from '@gitroom/react/translation/get.transation.service.client';
+@@ -49,24 +51,30 @@ export const TimeTable: FC<{
+   const [minute, setMinute] = useState(0);
+   const fetch = useFetch();
+   const modal = useModals();
+-  usePreventWindowUnload(true);
+-
+-  const askClose = useCallback(async () => {
+-    if (
+-      !(await deleteDialog(
++  // only a real change of the slots is worth a question
++  const timesKey = (list: { time: number }[]) =>
++    list
++      .map((p) => p.time)
++      .sort((a, b) => a - b)
++      .join(',');
++  const [savedTimes] = useState(() => timesKey(time));
++  const isDirty = timesKey(currentTimes) !== savedTimes;
++  usePreventWindowUnload(isDirty);
++
++  // the modal asks it for the cross, the backdrop and Escape
++  useCloseGuard(
++    () =>
++      !isDirty ||
++      deleteDialog(
+         t(
+-          'are_you_sure_you_want_to_close_the_window',
+-          'Are you sure you want to close the window?'
++          'unsaved_changes_description',
++          'You have changes that are not saved yet.'
+         ),
+-        t('yes_close', 'Yes, close')
+-      ))
+-    ) {
+-      return;
+-    }
+-    modal.closeAll();
+-  }, []);
+-
+-  useKeypress('Escape', askClose);
++        t('discard_and_close', 'Discard & close'),
++        t('unsaved_changes', 'Unsaved changes'),
++        t('keep_editing', 'Keep editing')
++      )
++  );
+ 
+   const removeSlot = useCallback(
+     (index: number) => async () => {
+diff --git a/apps/frontend/src/components/layout/new-modal.tsx b/apps/frontend/src/components/layout/new-modal.tsx
+index 73e19df..0c09dbd 100644
+--- a/apps/frontend/src/components/layout/new-modal.tsx
++++ b/apps/frontend/src/components/layout/new-modal.tsx
+@@ -10,6 +10,7 @@ import React, {
+   useContext,
+   useEffect,
+   useMemo,
++  useRef,
+ } from 'react';
+ import { Button } from '@gitroom/react/form/button';
+ import { useHotkeys } from 'react-hotkeys-hook';
+@@ -69,6 +70,32 @@ const useModalStore = create<State>((set) => ({
+ 
+ const CurrentModalContext = createContext({ id: '' });
+ 
++// a modal that knows its own state decides itself if it may close, instead of
++// the blanket `askClose` question. The guard answers true to close
++type CloseGuard = () => boolean | Promise<boolean>;
++const closeGuards = new Map<string, CloseGuard>();
++
++export const useCloseGuard = (guard: CloseGuard, modalId?: string) => {
++  const context = useContext(CurrentModalContext);
++  const id = modalId || context.id;
++  const latest = useRef(guard);
++  latest.current = guard;
++
++  useEffect(() => {
++    if (!id) {
++      return;
++    }
++    const current: CloseGuard = () => latest.current();
++    closeGuards.set(id, current);
++    return () => {
++      // a modal reopened with the same id already set its own guard
++      if (closeGuards.get(id) === current) {
++        closeGuards.delete(id);
++      }
++    };
++  }, [id]);
++};
++
+ interface ModalManagerInterface extends ModalManagerStoreInterface {
+   closeCurrent(): void;
+ }
+@@ -104,7 +131,12 @@ export const Component: FC<{
+ }> = memo(({ isLast, modal, closeModal, zIndex }) => {
+   const decision = useDecisionModal();
+   const closeModalFunction = useCallback(async () => {
+-    if (modal.askClose) {
++    const guard = closeGuards.get(modal.id);
++    if (guard) {
++      if (!(await guard())) {
++        return;
++      }
++    } else if (modal.askClose) {
+       const open = await decision.open();
+       if (!open) {
+         return;
+@@ -122,11 +154,30 @@ export const Component: FC<{
+ 
+   useHotkeys(
+     'Escape',
+-    () => {
+-      if (isLast) {
+-        closeModalFunction();
++    (event) => {
++      // something inside the modal already used this Escape. The text editor
++      // prevents the default of every one, its menus stop theirs instead
++      const target = event.target as HTMLElement | null;
++      if (
++        !isLast ||
++        (event.defaultPrevented && !target?.closest?.('.ProseMirror'))
++      ) {
++        return;
+       }
++
++      // the composer keeps the focus in its editor, so Escape works there too,
++      // but only where a guard protects what was typed
++      if (
++        !closeGuards.has(modal.id) &&
++        (target?.isContentEditable ||
++          ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName || ''))
++      ) {
++        return;
++      }
++
++      closeModalFunction();
+     },
++    { enableOnFormTags: true, enableOnContentEditable: true },
+     [isLast, closeModalFunction]
+   );
+ 
+diff --git a/apps/frontend/src/components/new-launch/add.edit.modal.tsx b/apps/frontend/src/components/new-launch/add.edit.modal.tsx
+index ddc35e5..56bbcae 100644
+--- a/apps/frontend/src/components/new-launch/add.edit.modal.tsx
++++ b/apps/frontend/src/components/new-launch/add.edit.modal.tsx
+@@ -31,6 +31,8 @@ export interface AddEditModalProps {
+   padding?: string;
+   customClose?: () => void;
+   onClose?: () => void;
++  // the composer opens with content that is stored nowhere yet
++  unsaved?: boolean;
+   onlyValues?: Array<{
+     content: string;
+     id?: string;
+diff --git a/apps/frontend/src/components/new-launch/close.composer.dialog.tsx b/apps/frontend/src/components/new-launch/close.composer.dialog.tsx
+new file mode 100644
+index 0000000..ba610a5
+--- /dev/null
++++ b/apps/frontend/src/components/new-launch/close.composer.dialog.tsx
+@@ -0,0 +1,59 @@
++'use client';
++
++import { FC } from 'react';
++import { Button } from '@gitroom/react/form/button';
++import { useT } from '@gitroom/react/translation/get.transation.service.client';
++
++export type CloseChoice = 'keep' | 'save' | 'discard';
++
++export const CloseComposerDialog: FC<{
++  // the last save was refused or never reached the server
++  saveFailed: boolean;
++  // why the post can't be saved as it is now
++  blocked?: 'no-channel' | 'uploading';
++  onChoice: (choice: CloseChoice) => void;
++}> = ({ saveFailed, blocked, onChoice }) => {
++  const t = useT();
++
++  return (
++    <div className="flex flex-col" data-testid="close-composer">
++      <div className="max-w-[600px]">
++        {saveFailed
++          ? t(
++              'save_failed_description',
++              'The last save did not go through, so your changes are not stored yet.'
++            )
++          : t(
++              'unsaved_changes_description',
++              'You have changes that are not saved yet.'
++            )}
++        {blocked && (
++          <div className="mt-[10px] text-[14px]">
++            {blocked === 'uploading'
++              ? t(
++                  'unsaved_changes_uploading',
++                  'A file is still uploading, wait for it to finish to save the post.'
++                )
++              : t(
++                  'unsaved_changes_no_channel',
++                  'Choose at least one channel to be able to save the post.'
++                )}
++          </div>
++        )}
++      </div>
++      <div className="flex flex-wrap gap-[12px] mt-[16px]">
++        <Button autoFocus onClick={() => onChoice('keep')}>
++          {t('keep_editing', 'Keep editing')}
++        </Button>
++        <Button disabled={!!blocked} onClick={() => onChoice('save')}>
++          {saveFailed
++            ? t('retry_save_and_close', 'Try again & close')
++            : t('save_and_close', 'Save & close')}
++        </Button>
++        <Button className="!bg-red-800" onClick={() => onChoice('discard')}>
++          {t('discard_and_close', 'Discard & close')}
++        </Button>
++      </div>
++    </div>
++  );
++};
+diff --git a/apps/frontend/src/components/new-launch/manage.modal.tsx b/apps/frontend/src/components/new-launch/manage.modal.tsx
+index 8d2e1a5..7df144e 100644
+--- a/apps/frontend/src/components/new-launch/manage.modal.tsx
++++ b/apps/frontend/src/components/new-launch/manage.modal.tsx
+@@ -40,7 +40,19 @@ import { useToaster } from '@gitroom/react/toaster/toaster';
+ import { deleteDialog } from '@gitroom/react/helpers/delete.dialog';
+ import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
+ import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
+-import { useModals } from '@gitroom/frontend/components/layout/new-modal';
++import {
++  useCloseGuard,
++  useModals,
++} from '@gitroom/frontend/components/layout/new-modal';
++import {
++  CloseChoice,
++  CloseComposerDialog,
++} from '@gitroom/frontend/components/new-launch/close.composer.dialog';
++import {
++  ComposerSnapshot,
++  hasChanges,
++  takeSnapshot,
++} from '@gitroom/frontend/components/new-launch/unsaved.changes';
+ import { capitalize, sortBy } from 'lodash';
+ import { SelectCustomer } from '@gitroom/frontend/components/launches/select.customer';
+ import { CopilotPopup } from '@copilotkit/react-ui';
+@@ -98,7 +110,45 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
+   });
+   const { data: shortlinkPreferenceData } = useShortlinkPreference();
+ 
+-  const { addEditSets, mutate, customClose, dummy, onClose } = props;
++  const { addEditSets, mutate, customClose, dummy, onClose, unsaved } = props;
++
++  // the post as it was last stored, what a close is compared with. Everything
++  // that changes before the user touches the composer is it still loading
++  const baseline = useRef<ComposerSnapshot | null>(null);
++  const saveFailed = useRef(false);
++  const askingToClose = useRef(false);
++
++  useEffect(() => {
++    // runs before the event changes anything
++    const beforeInteraction = (event: Event) => {
++      if (!baseline.current) {
++        baseline.current = {
++          ...takeSnapshot(useLaunchStore.getState()),
++          settings: {},
++        };
++      }
++
++      // settings load their defaults on their own time, a channel is compared
++      // from the moment its settings are used
++      const target = event.target as Element | null;
++      const channelId = target
++        ?.closest?.('#social-settings [data-id]')
++        ?.getAttribute('data-id');
++      if (channelId && !(channelId in baseline.current.settings)) {
++        baseline.current.settings[channelId] = takeSnapshot(
++          useLaunchStore.getState()
++        ).settings[channelId];
++      }
++    };
++
++    const events = ['pointerdown', 'keydown', 'paste', 'drop'];
++    events.forEach((p) => window.addEventListener(p, beforeInteraction, true));
++    return () => {
++      events.forEach((p) =>
++        window.removeEventListener(p, beforeInteraction, true)
++      );
++    };
++  }, []);
+ 
+   const {
+     selectedIntegrations,
+@@ -263,27 +313,92 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
+     [integrations]
+   );
+ 
+-  const askClose = useCallback(async () => {
+-    if (!activateExitButton || dummy) {
+-      return;
++  const isDirty = () =>
++    !!unsaved ||
++    locked ||
++    saveFailed.current ||
++    (!!baseline.current &&
++      hasChanges(baseline.current, takeSnapshot(useLaunchStore.getState())));
++
++  // the browser asks before a reload or a closed tab loses the same changes
++  const wouldLose = useRef(() => false);
++  wouldLose.current = () => !dummy && (loading || isDirty());
++  useEffect(() => {
++    const beforeUnload = (event: BeforeUnloadEvent) => {
++      if (wouldLose.current()) {
++        event.preventDefault();
++      }
++    };
++    window.addEventListener('beforeunload', beforeUnload);
++    return () => window.removeEventListener('beforeunload', beforeUnload);
++  }, []);
++
++  // whether the composer may close now, asks only when something would be lost
++  const canClose = async () => {
++    if (!activateExitButton || dummy || askingToClose.current) {
++      return false;
+     }
+ 
+-    if (
+-      await deleteDialog(
+-        t(
+-          'are_you_sure_you_want_to_close_this_modal_all_data_will_be_lost',
+-          'Are you sure you want to close this modal? (all data will be lost)'
++    // a save closes the composer once it goes through, and says so if it fails
++    if (loading) {
++      toaster.show(t('saving_then_closing', 'Saving, closing in a moment…'));
++      return false;
++    }
++
++    if (!isDirty()) {
++      return true;
++    }
++
++    askingToClose.current = true;
++    const choice = await new Promise<CloseChoice>((resolve) => {
++      modal.openModal({
++        id: 'close-composer',
++        title: saveFailed.current
++          ? t('save_failed', 'Save failed')
++          : t('unsaved_changes', 'Unsaved changes'),
++        onClose: () => resolve('keep'),
++        children: (
++          <CloseComposerDialog
++            saveFailed={saveFailed.current}
++            blocked={
++              locked
++                ? 'uploading'
++                : !selectedIntegrations.length
++                ? 'no-channel'
++                : undefined
++            }
++            onChoice={(answer) => {
++              modal.closeById('close-composer');
++              resolve(answer);
++            }}
++          />
+         ),
+-        t('yes_close_it', 'Yes, close it!')
+-      )
+-    ) {
+-      if (customClose) {
+-        customClose();
+-        return;
+-      }
+-      (onClose || modal.closeAll)();
++      });
++    });
++    askingToClose.current = false;
++
++    if (choice === 'save') {
++      // closes the composer itself, or stays open with the reason
++      schedule('keep')();
++    }
++
++    return choice === 'discard';
++  };
++
++  // Escape goes through the modal, the cross and the back arrow through here
++  useCloseGuard(canClose, 'add-edit-modal');
++
++  const askClose = async () => {
++    if (!(await canClose())) {
++      return;
+     }
+-  }, [activateExitButton, dummy]);
++
++    if (customClose) {
++      customClose();
++      return;
++    }
++    (onClose || modal.closeAll)();
++  };
+ 
+   const deletePost = useCallback(async () => {
+     setLoading(true);
+@@ -386,8 +501,9 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
+     return;
+   }, [existingData, mutate, modal, integrations, date, channelDates]);
+ 
+-  const schedule = useCallback(
+-    (type: 'draft' | 'now' | 'schedule' | 'update') => async () => {
++  const save = useCallback(
++    // `keep` stores the edits and leaves every channel in its state
++    async (requested: 'draft' | 'now' | 'schedule' | 'update' | 'keep') => {
+       let republish = false;
+       // the channels saved as another type, the rest are saved as `type`
+       const saveAs: Record<string, 'draft' | 'schedule' | 'update'> = {};
+@@ -409,11 +525,28 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
+           ? 'schedule'
+           : 'update';
+ 
++      const type =
++        requested !== 'keep'
++          ? requested
++          : existingData.integration
++          ? asItIs(existingData)
++          : 'draft';
++
++      if (requested === 'keep') {
++        for (const p of existingData.siblings?.length ? existingPosts : []) {
++          saveAs[p.integration] = asItIs(p);
++        }
++      }
++
+       const isRecurring =
+         !!repeater || !!existingData?.posts?.[0]?.intervalInDays;
+ 
+       // a post with other channels asks which of them the save applies to
+-      if (existingData.siblings?.length && type !== 'update') {
++      if (
++        existingData.siblings?.length &&
++        type !== 'update' &&
++        requested !== 'keep'
++      ) {
+         // the opened channel is a draft, the save schedules it
+         const scheduling = existingData?.posts?.[0]?.state === 'DRAFT';
+         const rows = existingPosts.map((p) => {
+@@ -698,6 +831,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
+       }
+ 
+       setLoading(true);
++      saveFailed.current = false;
+ 
+       // Pull the local values to build the payload, but rely on the server
+       // (`/posts/valid`) for the actual validation — checkValidity now lives
+@@ -752,6 +886,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
+         });
+ 
+         if (!validResponse.ok) {
++          saveFailed.current = true;
+           if (validResponse.status !== 402) {
+             const { message } = await validResponse.json().catch(() => ({}));
+             toaster.show(
+@@ -907,6 +1042,8 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
+       if (!dummy) {
+         if (addEditSets) {
+           addEditSets(data);
++          // the name of the set is asked on top, the composer stays usable
++          setLoading(false);
+         } else {
+           // every type of save is its own request, the drafts last, since a
+           // draft save skips the checks the others still run
+@@ -928,6 +1065,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
+             });
+ 
+             if (!response.ok) {
++              saveFailed.current = true;
+               if (response.status !== 402) {
+                 const { message } = await response.json().catch(() => ({}));
+                 toaster.show(
+@@ -949,6 +1087,8 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
+         }
+ 
+         if (!addEditSets) {
++          // what was sent is the stored post now
++          baseline.current = null;
+           mutate();
+           toaster.show(
+             !existingData.integration
+@@ -983,6 +1123,18 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
+     ]
+   );
+ 
++  const schedule = (type: Parameters<typeof save>[0]) => async () => {
++    try {
++      await save(type);
++    } catch (error) {
++      // the request never got an answer
++      console.error(error);
++      saveFailed.current = true;
++      setLoading(false);
++      toaster.show(t('post_save_failed', 'Could not save the post'), 'warning');
++    }
++  };
++
+   const scheduleLabel = dummy
+     ? t('create_output', 'Create output')
+     : !existingData?.integration
+diff --git a/apps/frontend/src/components/new-launch/mention.component.tsx b/apps/frontend/src/components/new-launch/mention.component.tsx
+index 9316a3b..0a271a7 100644
+--- a/apps/frontend/src/components/new-launch/mention.component.tsx
++++ b/apps/frontend/src/components/new-launch/mention.component.tsx
+@@ -238,6 +238,11 @@ export const suggestion = (
+ 
+         onKeyDown(props: any) {
+           if (props.event.key === 'Escape') {
++            if (component.element.isConnected) {
++              // closes the menu only, the composer closes on Escape too
++              props.event.stopPropagation();
++            }
++            component.element.remove();
+             component.destroy();
+ 
+             return true;
+diff --git a/apps/frontend/src/components/new-launch/unsaved.changes.ts b/apps/frontend/src/components/new-launch/unsaved.changes.ts
+new file mode 100644
+index 0000000..c0eb240
+--- /dev/null
++++ b/apps/frontend/src/components/new-launch/unsaved.changes.ts
+@@ -0,0 +1,136 @@
++import type { SelectedIntegrations } from '@gitroom/frontend/components/new-launch/store';
++
++// What the composer would save, reduced to what the user can mean by "a
++// change". Two states with the same snapshot are the same post, whatever the
++// editor did to its markup or the form to its empty fields.
++
++interface SnapshotValue {
++  content: string;
++  delay?: number;
++  media: any[];
++}
++
++interface SnapshotState {
++  global: SnapshotValue[];
++  internal: { integration: { id: string }; integrationValue: SnapshotValue[] }[];
++  selectedIntegrations: SelectedIntegrations[];
++  date: { valueOf: () => number };
++  channelDates: Record<string, { valueOf: () => number }>;
++  repeater?: number;
++  tags: { label: string; value: string }[];
++}
++
++export interface ComposerSnapshot {
++  // text, media, channels, dates, tags and repeat
++  post: string;
++  // the settings of every channel, compared one channel at a time
++  settings: Record<string, string>;
++}
++
++// the attributes that carry meaning, the others belong to the editor
++const KEPT_ATTRIBUTES = ['href', 'src', 'data-mention-id', 'data-id'];
++
++export const normalizeContent = (content?: string) =>
++  (content || '')
++    .replace(/\r\n?/g, '\n')
++    .replace(/<([a-z][a-z0-9]*)\b([^>]*)>/gi, (_, tag, attributes) => {
++      const kept = [
++        ...attributes.matchAll(/([a-z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi),
++      ]
++        .map((p) => [p[1].toLowerCase(), p[2] ?? p[3]])
++        .filter(([name]) => KEPT_ATTRIBUTES.includes(name))
++        .sort(([a], [b]) => (a < b ? -1 : 1))
++        .map(([name, value]) => ` ${name}="${value}"`)
++        .join('');
++      return `<${tag.toLowerCase()}${kept}>`;
++    })
++    .replace(/&nbsp;|\u00a0/g, ' ')
++    .replace(/[\u200b\ufeff]/g, '')
++    // the filler the editor keeps at the end of a line
++    .replace(/(?:<br>|\s)+<\/(p|h[1-6]|li|div)>/gi, '</$1>')
++    // empty lines around the text, the ones inside it are the user's
++    .replace(/^(?:\s|<p><\/p>|<br>)+/i, '')
++    .replace(/(?:\s|<p><\/p>|<br>)+$/i, '');
++
++// sorted keys, without the fields that hold nothing: a form registers its
++// empty fields one by one after it opens
++export const canonical = (value: any): any => {
++  if (value === null || value === undefined || value === '') {
++    return undefined;
++  }
++
++  if (typeof value?.toISOString === 'function') {
++    return value.toISOString();
++  }
++
++  if (Array.isArray(value)) {
++    const list = value.map((p) => canonical(p) ?? null);
++    return list.length ? list : undefined;
++  }
++
++  if (typeof value === 'object') {
++    const entries = Object.keys(value)
++      .sort()
++      .map((key) => [key, canonical(value[key])] as const)
++      .filter(([, p]) => p !== undefined);
++    return entries.length ? Object.fromEntries(entries) : undefined;
++  }
++
++  return value;
++};
++
++const canonicalValues = (values: SnapshotValue[]) =>
++  values.map((p) => ({
++    content: normalizeContent(p.content),
++    delay: p.delay || 0,
++    media: (p.media || []).map(
++      ({ id, path, alt, thumbnail, thumbnailTimestamp }: any) =>
++        canonical({ id, path, alt, thumbnail, thumbnailTimestamp })
++    ),
++  }));
++
++// the minute is the smallest step of the date picker
++const minute = (date: { valueOf: () => number }) =>
++  Math.floor(date.valueOf() / 60000);
++
++export const takeSnapshot = (state: SnapshotState): ComposerSnapshot => {
++  const customized = (id: string) =>
++    state.internal.find((p) => p.integration.id === id)?.integrationValue;
++  const channels = state.selectedIntegrations.map((p) => p.integration.id);
++
++  return {
++    post: JSON.stringify({
++      // a customized channel saves its own text, the others the global one
++      channels: [...channels].sort().map((id) => ({
++        id,
++        value: canonicalValues(
++          customized(id)?.length ? customized(id)! : state.global
++        ),
++        date: state.channelDates[id] ? minute(state.channelDates[id]) : null,
++      })),
++      // with channels, the global text is already in the ones that save it
++      global: channels.length ? null : canonicalValues(state.global),
++      date: minute(state.date),
++      repeat: Number(state.repeater) || 0,
++      tags: state.tags.map((p) => p.value).sort(),
++    }),
++    settings: Object.fromEntries(
++      state.selectedIntegrations.map((p) => [
++        p.integration.id,
++        JSON.stringify(
++          canonical(p.ref?.current?.getValues?.()?.settings ?? p.settings) ?? {}
++        ),
++      ])
++    ),
++  };
++};
++
++export const hasChanges = (
++  baseline: ComposerSnapshot,
++  current: ComposerSnapshot
++) =>
++  baseline.post !== current.post ||
++  Object.keys(baseline.settings).some(
++    (id) =>
++      id in current.settings && baseline.settings[id] !== current.settings[id]
++  );
+diff --git a/libraries/react-shared-libraries/src/translation/locales/en/translation.json b/libraries/react-shared-libraries/src/translation/locales/en/translation.json
+index 7a03df7..bb2d596 100644
+--- a/libraries/react-shared-libraries/src/translation/locales/en/translation.json
++++ b/libraries/react-shared-libraries/src/translation/locales/en/translation.json
+@@ -1184,5 +1184,16 @@
+   "could_not_delete_account": "Could not delete your account",
+   "go_to_dashboard": "Go to dashboard",
+   "account_already_deleted": "This account has already been deleted.",
+-  "reconnect_to_fix_note": "Reconnecting the channel is required to fix this for future posts, click this icon to reconnect."
++  "reconnect_to_fix_note": "Reconnecting the channel is required to fix this for future posts, click this icon to reconnect.",
++  "unsaved_changes": "Unsaved changes",
++  "unsaved_changes_description": "You have changes that are not saved yet.",
++  "unsaved_changes_uploading": "A file is still uploading, wait for it to finish to save the post.",
++  "unsaved_changes_no_channel": "Choose at least one channel to be able to save the post.",
++  "save_failed": "Save failed",
++  "save_failed_description": "The last save did not go through, so your changes are not stored yet.",
++  "keep_editing": "Keep editing",
++  "save_and_close": "Save & close",
++  "retry_save_and_close": "Try again & close",
++  "discard_and_close": "Discard & close",
++  "saving_then_closing": "Saving, closing in a moment…"
+ }
+diff --git a/libraries/react-shared-libraries/src/translation/locales/fr/translation.json b/libraries/react-shared-libraries/src/translation/locales/fr/translation.json
+index d713aa7..0ab1525 100644
+--- a/libraries/react-shared-libraries/src/translation/locales/fr/translation.json
++++ b/libraries/react-shared-libraries/src/translation/locales/fr/translation.json
+@@ -1182,5 +1182,16 @@
+   "could_not_delete_account": "Impossible de supprimer votre compte",
+   "go_to_dashboard": "Accéder au tableau de bord",
+   "account_already_deleted": "Ce compte a déjà été supprimé.",
+-  "reconnect_to_fix_note": "Pour résoudre ce problème pour les prochaines publications, vous devez reconnecter le canal. Cliquez sur cette icône pour le reconnecter."
++  "reconnect_to_fix_note": "Pour résoudre ce problème pour les prochaines publications, vous devez reconnecter le canal. Cliquez sur cette icône pour le reconnecter.",
++  "unsaved_changes": "Modifications non enregistrées",
++  "unsaved_changes_description": "Certaines modifications ne sont pas encore enregistrées.",
++  "unsaved_changes_uploading": "Un fichier est encore en cours d’envoi : attendez la fin pour enregistrer la publication.",
++  "unsaved_changes_no_channel": "Choisissez au moins un canal pour pouvoir enregistrer la publication.",
++  "save_failed": "Échec de l’enregistrement",
++  "save_failed_description": "Le dernier enregistrement n’a pas abouti : vos modifications ne sont pas encore enregistrées.",
++  "keep_editing": "Continuer l’édition",
++  "save_and_close": "Enregistrer et fermer",
++  "retry_save_and_close": "Réessayer et fermer",
++  "discard_and_close": "Abandonner et fermer",
++  "saving_then_closing": "Enregistrement, fermeture dans un instant…"
+ }

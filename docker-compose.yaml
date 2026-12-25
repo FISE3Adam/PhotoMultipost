@@ -8,9 +8,16 @@ x-logging: &default-logging
 
 services:
   postiz:
-    # Version épinglée (= digest de :latest au 2026-12-18) : pas de pull/migration
-    # surprise au démarrage. Mettre à jour volontairement en changeant le tag.
-    image: ghcr.io/gitroomhq/postiz-app:v2.30.0
+    # Image officielle épinglée + correctifs de ./postiz (voir postiz/Dockerfile).
+    # Construite au premier lancement seulement ; .env et ce fichier ne la
+    # reconstruisent pas. Après une modification de ./postiz : incrémenter le
+    # suffixe du tag (…-2), le lancement suivant la reconstruira.
+    build: ./postiz
+    image: postiz-local:v2.30.0-1
+    pull_policy: missing
+    mem_limit: 2g
+    # Laisse pm2 arrêter proprement les trois services (kill_timeout : 8 s).
+    stop_grace_period: 20s
     container_name: postiz
     restart: unless-stopped
     logging: *default-logging
@@ -127,8 +134,9 @@ services:
     volumes:
       - postiz-config:/config/
       - postiz-uploads:/uploads/
-    ##ports:
-      ##- "4007:5000"
+    ports:
+      # Cet ordinateur seulement : l'accès public passe par le tunnel Cloudflare.
+      - "127.0.0.1:4007:5000"
     networks:
       - postiz-network
       - temporal-network
@@ -153,6 +161,7 @@ services:
   postiz-postgres:
     image: postgres:17-alpine
     container_name: postiz-postgres
+    mem_limit: 384m
     restart: unless-stopped
     logging: *default-logging
     environment:
@@ -173,6 +182,7 @@ services:
   postiz-redis:
     image: redis:7.2
     container_name: postiz-redis
+    mem_limit: 128m
     restart: unless-stopped
     logging: *default-logging
     healthcheck:
@@ -205,6 +215,7 @@ services:
   # -----------------------
   temporal-elasticsearch:
     container_name: temporal-elasticsearch
+    mem_limit: 1g
     image: elasticsearch:7.17.27
     restart: unless-stopped
     logging: *default-logging
@@ -217,9 +228,11 @@ services:
       - cluster.routing.allocation.disk.watermark.high=256mb
       - cluster.routing.allocation.disk.watermark.flood_stage=128mb
       - discovery.type=single-node
-      - ES_JAVA_OPTS=-Xms256m -Xmx256m
+      # TieredStopAtLevel=1 : compilation légère, démarrage plus court (l'index est minuscule).
+      - ES_JAVA_OPTS=-Xms256m -Xmx256m -XX:TieredStopAtLevel=1
       - xpack.security.enabled=false
       - xpack.ml.enabled=false
+      - xpack.watcher.enabled=false
       - ingest.geoip.downloader.enabled=false
     networks:
       - temporal-network
@@ -237,6 +250,7 @@ services:
 
   temporal-postgresql:
     container_name: temporal-postgresql
+    mem_limit: 384m
     image: postgres:16
     restart: unless-stopped
     logging: *default-logging
@@ -259,6 +273,7 @@ services:
 
   temporal:
     container_name: temporal
+    mem_limit: 512m
     restart: unless-stopped
     logging: *default-logging
     ports:
@@ -338,6 +353,7 @@ services:
   cloudflared:
     image: cloudflare/cloudflared:2026.12.2
     container_name: postiz-tunnel
+    mem_limit: 128m
     restart: unless-stopped
     logging: *default-logging
     command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}

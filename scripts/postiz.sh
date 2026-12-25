@@ -10,7 +10,21 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STACK_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$STACK_DIR"
 
-DOCKER_DESKTOP_EXE="${DOCKER_DESKTOP_EXE:-C:\\Users\\jouan\\AppData\\Local\\Programs\\DockerDesktop\\Docker Desktop.exe}"
+LOCAL_URL="http://localhost:4007"
+
+# Docker Desktop : installation pour tous les utilisateurs, ou pour un seul.
+docker_desktop_exe() {
+  local exe
+  for exe in "${DOCKER_DESKTOP_EXE:-}" \
+    "/mnt/c/Program Files/Docker/Docker/Docker Desktop.exe" \
+    /mnt/c/Users/*/AppData/Local/Programs/DockerDesktop/"Docker Desktop.exe"; do
+    if [[ -n "$exe" && -f "$exe" ]]; then
+      wslpath -w "$exe"
+      return
+    fi
+  done
+  return 1
+}
 
 compose_args=()
 if [[ -n "${COMPOSE_ARGS:-}" ]]; then
@@ -26,8 +40,10 @@ ensure_docker() {
     return 0
   fi
 
-  if command -v cmd.exe >/dev/null 2>&1; then
-    (cd /mnt/c && cmd.exe /c start "" "$DOCKER_DESKTOP_EXE") >/dev/null 2>&1 || true
+  local exe
+  if command -v cmd.exe >/dev/null 2>&1 && exe="$(docker_desktop_exe)"; then
+    echo "Starting Docker Desktop…"
+    (cd /mnt/c && cmd.exe /c start "" "$exe") >/dev/null 2>&1 || true
   fi
 
   local waited=0
@@ -65,7 +81,7 @@ resolve_url() {
     fi
   fi
 
-  printf '%s\n' "http://localhost:5000"
+  printf '%s\n' "$LOCAL_URL"
 }
 
 report_failure() {
@@ -85,6 +101,7 @@ wait_stack() {
   if dc up -d --wait --wait-timeout 300 --remove-orphans; then
     local elapsed=$((SECONDS - start_ts))
     echo "Ready in ${elapsed}s -> $(resolve_url)"
+    echo "On this computer: $LOCAL_URL"
   else
     report_failure
     return 1
