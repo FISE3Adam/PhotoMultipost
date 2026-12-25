@@ -49,7 +49,7 @@ part 2 :
 
 # Project Roadmap & Tasks
 
-- [ ] **1.1 Standalone Static Legal Pages Architecture (`Terms of Service`, `Privacy Policy`, `Data Deletion` & `CGU` Hub)**
+- [x] **1.1 Standalone Static Legal Pages Architecture (`Terms of Service`, `Privacy Policy`, `Data Deletion` & `CGU` Hub)**
   - **Dedicated Directly Linkable Routes (Required by OAuth App Reviewers):**
     - Split the existing combined legal page into **three distinct, standalone, directly linkable public URLs** plus keep the existing hub route for backward compatibility:
       - **`/terms-of-service`** — Terms of Service / Conditions d'utilisation & Licence
@@ -63,7 +63,7 @@ part 2 :
   - **Visual & Technical Consistency:**
     - Style using the site's minimalist invariants (`Google Sans Code`, deep `#000000` text with subtle shadow on the real `nacre` background, balanced `<main>`-to-`<footer>` spacing, zero ad/analytics scripts, and `<meta>` / `<link rel="canonical">` / `hreflang` tags).
 
-- [ ] **1.2 Terms of Service Page (`/terms-of-service`) — Multipost Scope & Full Existing Clauses Preserved**
+- [x] **1.2 Terms of Service Page (`/terms-of-service`) — Multipost Scope & Full Existing Clauses Preserved**
   - **Preserve & Carry Over Existing `Licence & CGU` Content (Update Revision Date from `18 décembre 2026`):**
     - Maintain all existing legal protections verbatim (adapted to the split page structure):
       - **Publisher & Host:** Adam Jouanen, independent photographer established in France; hosting by Cloudflare, Inc., 101 Townsend St, San Francisco, CA 94107, USA — `+1 (650) 319-8930`.
@@ -80,6 +80,7 @@ part 2 :
       3. **No Warranty / Right to Restrict & Future Update Notice:** Clarify that the app is provided internally `"as is"`, access may be revoked at any time, and if public access were ever introduced in the future, updated Terms and Privacy Policy would be published prior to onboarding any external user.
 
 - [ ] **1.3 Privacy Policy Page (`/privacy-policy`) — Minimal Necessary Data, RGPD & Platform App-Review Clauses**
+  - *Remaining:* Pages written; a public contact e-mail address and confirmation of the hosting details are still needed.
   - **Preserve All Existing GDPR Clauses:**
     - Controller: Adam Jouanen (EU Regulation 2016/679 RGPD & *Loi Informatique et Libertés*).
     - **Website Data & Subprocessors:** Contact form fields (name, email, subject, message, optional project/photo/print selection) sent via **FormSubmit** (Devro LABS) with **Cloudflare Turnstile** anti-spam when active; technical connection logs processed by **Cloudflare**; zero advertising/analytics cookies or tracking pixels (strictly language preference, brief local technical indicators, and necessary image-protection technical cookie).
@@ -95,13 +96,14 @@ part 2 :
     - **Minors Clause:** Explicitly state that neither the portfolio nor the multipost application targets children under **13** (US/global automated scanners) or **16** (French digital consent threshold under RGPD/CNIL), and that any data inadvertently submitted by a minor is deleted promptly upon notice.
     - **Direct Contact Email / Privacy Channel (Crucial Reviewer Check):** Display a plain, readable contact email address (e.g., a dedicated alias like `contact@…` or `privacy@…` alongside the Contact form) because automated verification bots (Google, Meta, TikTok, Pinterest) frequently reject legal pages relying solely on an interactive JS form.
 
-- [ ] **1.4 Standalone Data Deletion Instructions Page (`/data-deletion`)**
+- [x] **1.4 Standalone Data Deletion Instructions Page (`/data-deletion`)**
   - Provide a dedicated, crisp, HTTP `200 OK` instruction page covering **both** deletion paths:
     1. **Direct Request to Adam Jouanen:** Clear steps (via direct email, Contact form with subject `"Other"` / `"Données personnelles"`, or DM on the relevant platform indicating account handle/email) → complete deletion of all locally held data (messages, cached comments, request tracking, temporary media) within **30 days** with written confirmation (retaining solely legally mandated tax/accounting invoices).
     2. **Immediate Self-Service Revocation per Platform:** Plain step-by-step revocation instructions directing users to each platform's own connected-app / security settings (**Meta / Facebook & Instagram**, **Google / YouTube**, **TikTok**, **Pinterest**, and **Reddit**) plus reminding them that platform-resident data follows each platform's own privacy policy.
   - Note clearly whether Meta App Dashboard uses the **Data Deletion Instructions URL** (`/data-deletion`) or requires a signed JSON **Data Deletion Callback URL** (instructions URL suffices when users do not log into a public database via Facebook Login; flag the callback endpoint only if third-party public login is ever added).
 
 - [ ] **1.5 Platform-Specific & French Statutory Compliance Checklist**
+  - *Remaining:* Clauses written; legal form, SIRET and VAT mention are still to be filled in (`site-config.json` or the Admin Panel).
   - **YouTube / Google API Services (Required Verbatim Attestation):**
     - Explicitly cite adherence to the **YouTube Terms of Service**, **Google Privacy Policy**, and the **Google API Services User Data Policy, including the Limited Use requirements** (exact phrase expected by Google OAuth verification).
     - Include a clear Google security-settings revocation pointer for connected Google/YouTube permissions.
@@ -117,7 +119,7 @@ part 2 :
     - Complete mandatory **LCEN (Loi pour la confiance dans l'économie numérique)** fields: publication director (*Adam Jouanen*), publisher status (note: if acting professionally/invoicing prints or commissions, display **SIRET**, legal status such as *artiste-auteur* / *micro-entrepreneur*, and applicable VAT mention — e.g., *TVA non applicable, art. 293 B du CGI* if eligible; if operating privately, note the legal option to disclose residential address strictly via the host under LCEN Art. 6-III-2).
     - Add a concise **optional note** flagging that whenever **direct online print checkout** goes live later, separate **CGV** (*Conditions Générales de Vente*: unit/shipping prices, delivery timelines, legal warranties, withdrawal right & bespoke-edition exceptions, consumer mediator info) will be added cleanly alongside `Terms of Service`.
 
-- [ ] **1.6 Single-Row Mobile Footer, `site-config.json` & Admin Panel Integration**
+- [x] **1.6 Single-Row Mobile Footer, `site-config.json` & Admin Panel Integration**
   - **Footer Layout Invariant (`390x844` Single Row):**
     - Preserve the strict single horizontal baseline rule on mobile phones (`© 2026 Adam Jouanen`, `Collaborations`, legal link(s), and `fr / en / cn / he` switcher).
     - Because adding 3 separate long labels (`Terms of Service`, `Privacy Policy`, `Data Deletion`) + `Collaborations` + `Contact` + `Instagram` + copyright + 4 language toggles will overflow `390px` in `Google Sans Code`, keep **one compact footer trigger** (`Licence & CGU` / `Legal` linking to the `/cgu` hub containing prominent links to `/terms-of-service`, `/privacy-policy`, `/data-deletion`) on mobile—and optionally display compact direct `Terms` / `Privacy` links cleanly on desktop (`>= 1024px`) **only if** footer alignment stays crisp and minimal.
@@ -126,6 +128,7 @@ part 2 :
     - Store legal metadata (`lastUpdated`, `directContactEmail`, `hostingLocation`, `multipostBackendInfo`, `authorizedPlatforms`, and localized sections `fr`/`en`/`zh`/`he`) inside `site-config.json` so edits propagate across `/cgu`, `/terms-of-service`, `/privacy-policy`, and `/data-deletion` simultaneously via the dev-only Admin Panel (zero duplication drift).
 
 - [ ] **1.7 App-Review Readiness & Technical Verification**
+  - *Remaining:* Checked on the production build (branch `legal-pages` of Portfolio); app names in the OAuth consoles and the live site are still to be checked.
   - Verify with raw non-JS HTTP requests (`curl`) that `/terms-of-service`, `/privacy-policy`, `/data-deletion`, `/cgu`, and `/en/...` return `200 OK` full static HTML text containing the exact app name (*"multipost"* and all variants), `"Adam Jouanen"`, direct contact channel, and platform-specific disclosures.
   - Verify **exact naming consistency** between every OAuth developer console (Pinterest, Meta, Google, TikTok, Reddit), the homepage title/footer, and the legal pages.
   - Confirm `X-Robots-Tag: noai, noimageai` and `TDM-Reservation: 1` remain active without blocking legitimate app-review bots, verify all official external policy URLs return valid HTTP status codes before publishing, verify Hebrew RTL rendering (`dir="rtl"`), verify single-row mobile footer alignment at `390x844`, and confirm clean `npm run build` output.
