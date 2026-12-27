@@ -44,6 +44,14 @@ If Docker Desktop is closed it is opened once, then its engine is polled with a
 restarted or shut down for you. The full log, secrets masked, is in
 `.cache/logs/postiz-start.log`.
 
+In WSL2, only the Linux `docker` command is used. While Docker Desktop is closed its
+link is broken, and Windows' own `docker` answers instead, with a Windows address
+(`desktop-linux`, `npipe://…`): it is ignored. The same address coming from
+`DOCKER_HOST`, `DOCKER_CONTEXT` or `~/.docker/config.json` is set aside for that run
+only; the script says where it comes from and how to remove it, and never rewrites
+your Docker settings. If Docker Desktop runs but its WSL integration is off, the
+script stops within seconds and names the box to tick.
+
 | Exit code | Meaning |
 |---|---|
 | 0 | ready |

@@ -1,7 +1,12 @@
-// Étapes 1 à 4 : environnement, WSL2, Docker Desktop, moteur Docker.
-import { accessSync, constants, existsSync, readFileSync, readdirSync, statfsSync } from 'node:fs';
+// Étapes 1 à 4 : environnement, WSL2, Docker Desktop, moteur Docker (dont le
+// choix et la sonde sont dans engine.mjs).
+import { readFileSync, statfsSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { basename, join } from 'node:path';
+import { basename } from 'node:path';
+import {
+  DAEMON_HINTS, PROBE_MS, chooseEngine, desktopPath, findBlocker, findDocker, firstLine, ownDaemonStopped, probeEngine,
+  showLastingFix,
+} from './engine.mjs';
 import { EXIT, StepError } from './output.mjs';
 import { launch, run } from './proc.mjs';
 import { ROOT, platform, publishedPorts, readEnv, setting, windowsTool } from './stack.mjs';
@@ -13,44 +18,9 @@ const REQUIRED = [
   'JWT_SECRET',
   'CLOUDFLARE_TUNNEL_TOKEN',
 ];
-const PROBE_MS = 6000;
 const GIB = 1024 ** 3;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const firstLine = (text) =>
-  text.split('\n').map((p) => p.trim()).filter(Boolean)[0]?.slice(0, 180) || '';
-
-// ---------------------------------------------------------------- moteur
-
-// Une sonde du moteur, bornée : un « docker info » figé est coupé après 6 s.
-export const probeEngine = async () => {
-  const { code, stdout, stderr, timedOut, missing } = await run(
-    'docker',
-    ['info', '--format', '{{.ServerVersion}}'],
-    { timeout: PROBE_MS }
-  );
-  const version = stdout.trim();
-  if (code === 0 && /^\d/.test(version)) {
-    return { ready: true, version };
-  }
-  const error = firstLine(stderr || stdout);
-  const state = missing
-    ? 'commande docker absente'
-    : timedOut
-    ? `moteur muet (sonde coupée après ${PROBE_MS / 1000} s)`
-    : /could not be found in this WSL/i.test(stderr + stdout)
-    ? 'intégration WSL2 inactive'
-    : /permission denied/i.test(error)
-    ? 'accès au socket refusé'
-    : /wsl/i.test(error)
-    ? 'erreur WSL2'
-    : /no such file|cannot find the file|cannot connect|connection refused|ENOENT/i.test(error)
-    ? 'socket/pipe absent'
-    : /starting|500 Internal|EOF|_ping/i.test(error)
-    ? 'démarrage du moteur en cours'
-    : 'moteur indisponible';
-  return { ready: false, state, error, timedOut, missing };
-};
 
 // ---------------------------------------------------------------- 1/6
 
@@ -189,8 +159,12 @@ export const checkEnvironment = async (report, { profiles }) => {
     report.info('  Réparer : « wsl --shutdown » dans PowerShell (ferme toutes les distributions), jamais fait automatiquement');
   }
 
+  await chooseEngine(report);
+  const docker = findDocker();
   // ne contacte pas le moteur : répond même s'il est figé
-  const cli = await run('docker', ['--version'], { timeout: 8000 });
+  const cli = docker.path
+    ? await run('docker', ['--version'], { timeout: 8000 })
+    : { code: null, stdout: '' };
   const cliReady = cli.code === 0 && /version/i.test(cli.stdout);
   if (cliReady) {
     const plugin = await run('docker', ['compose', 'version', '--short'], { timeout: 8000 });
@@ -203,13 +177,11 @@ export const checkEnvironment = async (report, { profiles }) => {
     report.ok(
       `${cli.stdout.trim().replace(/, build.*/, '')}, Compose ${plugin.stdout.trim()}, contexte « ${context.stdout.trim()} »`
     );
-    if (process.env.DOCKER_HOST) {
-      report.warn(`DOCKER_HOST est défini (${process.env.DOCKER_HOST}) : il passe avant le contexte`);
-    }
   } else if (platform.isWsl) {
-    // /usr/bin/docker est un lien fourni par Docker Desktop : il pend dans le
-    // vide tant que l'application est fermée
-    report.wait('Commande docker absente : normal si Docker Desktop est arrêté (il la fournit à WSL2)');
+    report.wait('Commande docker de Linux absente : normal si Docker Desktop est arrêté (il la fournit à WSL2)');
+    if (docker.windows) {
+      report.detail(`ignorée, car elle lance docker.exe : ${docker.windows}`);
+    }
   } else {
     throw new StepError(EXIT.environment, 'Commande docker introuvable', [
       'Installez Docker Desktop : https://docs.docker.com/desktop/',
@@ -241,7 +213,9 @@ export const checkEnvironment = async (report, { profiles }) => {
   }
   report[free < 10 ? 'warn' : 'ok'](`Espace disque libre : ${free.toFixed(0)} Go`);
 
-  const engine = cliReady ? await probeEngine() : { ready: false, missing: true, state: 'commande docker absente' };
+  const engine = cliReady
+    ? await probeEngine()
+    : { ready: false, missing: true, state: 'commande docker de Linux absente' };
   await checkPorts(report, profiles, env, engine);
   return { engine };
 };
@@ -307,30 +281,6 @@ export const checkWsl = async (report, { engine }) => {
 
 // ---------------------------------------------------------------- 3/6
 
-const readable = (path) => {
-  try {
-    accessSync(path, constants.R_OK);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const desktopPath = () => {
-  if (process.env.DOCKER_DESKTOP_EXE) {
-    return existsSync(process.env.DOCKER_DESKTOP_EXE) ? process.env.DOCKER_DESKTOP_EXE : null;
-  }
-  const drive = platform.isWindows ? 'C:\\' : '/mnt/c';
-  const users = join(drive, 'Users');
-  const candidates = [
-    join(drive, 'Program Files', 'Docker', 'Docker', 'Docker Desktop.exe'),
-    ...(readable(users) ? readdirSync(users) : []).map((user) =>
-      join(users, user, 'AppData', 'Local', 'Programs', 'DockerDesktop', 'Docker Desktop.exe')
-    ),
-  ];
-  return candidates.find((p) => existsSync(p)) || null;
-};
-
 const isDesktopRunning = async () => {
   const { stdout } = await run(
     windowsTool('tasklist.exe'),
@@ -340,8 +290,9 @@ const isDesktopRunning = async () => {
   return /Docker Desktop\.exe/i.test(stdout);
 };
 
-const checkContext = async () => {
-  if (process.env.DOCKER_HOST) {
+// Windows natif : l'erreur inverse, une adresse de Linux.
+const checkWindowsContext = async () => {
+  if (!platform.isWindows || process.env.DOCKER_HOST) {
     return;
   }
   const { code, stdout } = await run(
@@ -350,12 +301,11 @@ const checkContext = async () => {
     { timeout: 8000 }
   );
   const [name, host = ''] = stdout.trim().split('\t');
-  const wrong = platform.isWindows ? host.startsWith('unix:') : host.startsWith('npipe:');
-  if (code === 0 && wrong) {
+  if (code === 0 && host.startsWith('unix:')) {
     throw new StepError(
       EXIT.docker,
       `Contexte Docker « ${name} » incohérent : ${host} n’existe pas sous ${platform.name}`,
-      [`docker context use ${platform.isWindows ? 'desktop-linux' : 'default'}`]
+      ['docker context use desktop-linux']
     );
   }
 };
@@ -363,10 +313,16 @@ const checkContext = async () => {
 export const ensureDesktop = async (report, { engine, canLaunch }) => {
   if (engine.ready) {
     report.ok(`Moteur Docker ${engine.version} déjà prêt`);
+    showLastingFix(report);
     return;
   }
+  if (engine.denied) {
+    // un moteur tourne : ouvrir Docker Desktop n'y changerait rien
+    const { message, hints } = await findBlocker(engine);
+    throw new StepError(EXIT.docker, message, hints);
+  }
   if (!engine.missing) {
-    await checkContext();
+    await checkWindowsContext();
   }
   if (!platform.hasWindowsTools) {
     report.warn(
@@ -381,6 +337,9 @@ export const ensureDesktop = async (report, { engine, canLaunch }) => {
     return;
   }
   const exe = desktopPath();
+  if (!exe && ownDaemonStopped()) {
+    throw new StepError(EXIT.docker, 'Le moteur Docker installé dans cette distribution ne répond pas', DAEMON_HINTS);
+  }
   if (!exe) {
     throw new StepError(EXIT.docker, 'Docker Desktop introuvable', [
       'Indiquez son emplacement : DOCKER_DESKTOP_EXE="/mnt/c/…/Docker Desktop.exe"',
@@ -401,6 +360,9 @@ export const ensureDesktop = async (report, { engine, canLaunch }) => {
 // ---------------------------------------------------------------- 4/6
 
 const STUCK_MS = 60_000;
+// L'intégration WSL2 suit le moteur de quelques secondes. S'il tournait déjà
+// avant ce lancement, elle devrait être là : on conclut plus vite.
+const GRACE_MS = { running: 3000, starting: 20_000 };
 
 export const waitEngine = async (report, { engine, timeout }) => {
   if (engine.ready) {
@@ -411,11 +373,20 @@ export const waitEngine = async (report, { engine, timeout }) => {
   const elapsed = () => Math.round((Date.now() - started) / 1000);
   let helped = false;
   let last = engine;
-  while (elapsed() < timeout) {
+  let blocked = null;
+  for (let attempt = 0; elapsed() < timeout; attempt++) {
+    // la commande docker peut n'apparaître que maintenant
+    await chooseEngine(report);
     last = await probeEngine();
     if (last.ready) {
       report.ok(`API Docker prête (moteur ${last.version}) après ${elapsed()} s`);
+      showLastingFix(report);
       return;
+    }
+    const blocker = await findBlocker(last);
+    blocked = blocker && { grace: attempt ? GRACE_MS.starting : GRACE_MS.running, since: Date.now(), ...blocked, ...blocker };
+    if (blocked && Date.now() - blocked.since >= blocked.grace) {
+      throw new StepError(EXIT.docker, blocked.message, blocked.hints);
     }
     report.wait(`${elapsed()}s / ${timeout}s, ${last.state}${last.error ? ` : ${last.error}` : ''}`);
     if (!helped && Date.now() - started >= STUCK_MS) {
@@ -423,7 +394,7 @@ export const waitEngine = async (report, { engine, timeout }) => {
       report.warn('Toujours rien après une minute. À vérifier :');
       report.info('  1. une fenêtre Docker Desktop attend peut-être une réponse (mise à jour, UAC, conditions d’utilisation)');
       if (platform.isWsl) {
-        report.info('  2. Docker Desktop > Settings > Resources > WSL integration : cette distribution doit être cochée');
+        report.info(`  2. Docker Desktop > Settings > Resources > WSL integration : « ${process.env.WSL_DISTRO_NAME || 'cette distribution'} » doit être cochée`);
       }
       report.info(`  ${platform.isWsl ? 3 : 2}. en dernier recours, dans PowerShell : « wsl --shutdown », puis relancez Docker Desktop`);
       report.info('     (ferme toutes les distributions WSL : enregistrez votre travail ; jamais fait automatiquement)');

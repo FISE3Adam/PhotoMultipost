@@ -3,8 +3,11 @@
 //   node --test scripts/test/pipeline.test.mjs
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
+import { createServer as createSocket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
@@ -37,10 +40,19 @@ script(
   `case "$*" in
   "--version") echo "Docker version 99.0.0, build test" ;;
   "compose version --short") echo 9.9.9 ;;
-  "context show") echo test ;;
-  "context inspect"*) printf 'test\\t%s\\n' "\${CONTEXT_HOST:-unix:///var/run/docker.sock}" ;;
+  "context show") echo "\${DOCKER_CONTEXT:-\${SAVED_CONTEXT:-default}}" ;;
+  "context use"*) echo "$*" >> "${dir}/mutated" ;;
+  "context inspect"*)
+    name="\${DOCKER_CONTEXT:-\${SAVED_CONTEXT:-default}}"; [ "$3" != "--format" ] && name="$3"
+    host="\${DEFAULT_HOST:-unix://${dir}/docker.sock}"
+    [ "$name" = desktop-linux ] && host=npipe:////./pipe/dockerDesktopLinuxEngine
+    printf '%s\\t%s\\n' "$name" "$host" ;;
   "info"*)
     [ -n "$MUTE" ] && exec sleep 600
+    [ -n "$DENIED" ] && { echo "permission denied while trying to connect to the docker API" >&2; exit 1; }
+    case "$DOCKER_HOST \${DOCKER_CONTEXT:-$SAVED_CONTEXT}" in
+      *npipe*|*desktop-linux*) echo "protocol not available" >&2; exit 1 ;;
+    esac
     [ -f "${dir}/ready" ] && { echo 99.0.0; exit 0; }
     echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock" >&2; exit 1 ;;
   "ps -q"*) [ -n "$OTHER_PORT" ] && echo abc; exit 0 ;;
@@ -59,14 +71,15 @@ script(
 esac`
 );
 // l'application factice rend le moteur disponible deux secondes plus tard
-script('Docker Desktop.exe', `echo x >> "${dir}/launched"; (sleep 2; touch "${dir}/ready") &`);
+const LAUNCH = `echo x >> "${dir}/launched"; (sleep 2; touch "${dir}/ready") &`;
+script('Docker Desktop.exe', LAUNCH);
 script('tasklist.exe', `[ -f "${dir}/gui" ] && echo '"Docker Desktop.exe","42","Console","1","1 K"'; exit 0`);
 script('netstat.exe', '');
 script('sc.exe', 'exit 1');
 script('wsl.exe', `printf '  NAME              STATE           VERSION\\n* ${process.env.WSL_DISTRO_NAME || 'X'}   Running   2\\n  docker-desktop   Stopped   2\\n'`);
 
 const start = (args = [], env = {}) => {
-  for (const name of ['ready', 'up', 'launched', 'gui']) {
+  for (const name of ['ready', 'up', 'launched', 'gui', 'mutated']) {
     rmSync(join(dir, name), { force: true });
   }
   for (const name of env.FILES || []) {
@@ -156,10 +169,157 @@ test('moteur muet : chaque sonde est coupée, puis code 40', async () => {
   assert.match(readFileSync(join(dir, 'start.log'), 'utf8'), /moteur muet/);
 });
 
-test('contexte Docker d’un autre système', { skip: !isWsl }, async () => {
-  const { code, output } = await run([], { CONTEXT_HOST: 'npipe:////./pipe/x' });
+// ---------------------------------------------------- contexte Docker et WSL2
+
+const NPIPE = 'npipe:////./pipe/dockerDesktopLinuxEngine';
+const mutated = () => existsSync(join(dir, 'mutated'));
+
+test('contexte enregistré « desktop-linux » : écarté pour ce lancement, rien de réécrit', { skip: !isWsl }, async () => {
+  const config = join(dir, 'config');
+  mkdirSync(config, { recursive: true });
+  writeFileSync(join(config, 'config.json'), '{"currentContext":"desktop-linux"}');
+  const { code, output } = await run([], { FILES: ['ready'], SAVED_CONTEXT: 'desktop-linux', DOCKER_CONFIG: config });
+  assert.equal(code, 0, output);
+  assert.ok(output.includes(`« desktop-linux » (currentContext dans ${config}/config.json) : ${NPIPE}`), output);
+  assert.match(output, /Contexte « default » \(unix:.*pour ce lancement seulement/);
+  // la correction durable est proposée, une fois, et seulement proposée
+  assert.equal(output.match(/docker context use default/g).length, 1);
+  assert.ok(!mutated());
+});
+
+test('DOCKER_CONTEXT exporté : l’origine est nommée', { skip: !isWsl }, async () => {
+  const { code, output } = await run([], { FILES: ['ready'], DOCKER_CONTEXT: 'desktop-linux' });
+  assert.equal(code, 0, output);
+  assert.match(output, /« desktop-linux » \(DOCKER_CONTEXT, variable de ce terminal\)/);
+  assert.match(output, /unset DOCKER_CONTEXT/);
+  assert.doesNotMatch(output, /docker context use/);
+});
+
+test('DOCKER_HOST=npipe://… exporté : ignoré, même avec un contexte sain', { skip: !isWsl }, async () => {
+  const { code, output } = await run([], { FILES: ['ready'], DOCKER_HOST: NPIPE });
+  assert.equal(code, 0, output);
+  assert.ok(output.includes(`DOCKER_HOST=${NPIPE} (variable de ce terminal)`), output);
+  assert.match(output, /unset DOCKER_HOST/);
+});
+
+test('contexte sain : aucun avertissement, aucune surcharge', async () => {
+  const { code, output } = await run([], { FILES: ['ready'] });
+  assert.equal(code, 0, output);
+  assert.match(output, /contexte « default »/);
+  assert.doesNotMatch(output, /n’existe que sous Windows|pour ce lancement|DOCKER_HOST/);
+});
+
+test('« default » inutilisable aussi : échec immédiat', { skip: !isWsl }, async () => {
+  const { code, output, seconds } = await run([], { SAVED_CONTEXT: 'desktop-linux', DEFAULT_HOST: NPIPE });
   assert.equal(code, 20, output);
-  assert.match(output, /docker context use default/);
+  assert.match(output, /docker context ls/);
+  assert.ok(seconds < 10, `${seconds} s`);
+});
+
+// Un PATH sans docker de Linux : le lien de Docker Desktop pend dans le vide, et
+// c'est la commande de Windows qui répond.
+const withoutLinuxDocker = () => {
+  const bin = join(dir, 'bin');
+  const windows = join(dir, 'windows');
+  if (!existsSync(bin)) {
+    mkdirSync(bin);
+    mkdirSync(windows);
+    for (const tool of ['bash', 'sh', 'sleep', 'touch', 'ss', 'cat']) {
+      symlinkSync(`/usr/bin/${tool}`, join(bin, tool));
+    }
+    symlinkSync(join(dir, 'nulle-part'), join(bin, 'docker'));
+    script('windows/docker', `echo appel >> "${dir}/mutated"; exec "$(dirname "$0")/docker.exe" "$@"`);
+  }
+  return `${bin}:${windows}`;
+};
+const windowsDocker = (body) => {
+  mkdirSync(join(dir, 'resources/bin'), { recursive: true });
+  script('resources/bin/docker.exe', body);
+};
+
+test('Docker Desktop fermé, docker de Windows dans le PATH : ouvert, puis docker de Linux', { skip: !isWsl }, async () => {
+  const PATH = withoutLinuxDocker();
+  // Docker Desktop rétablit le lien en démarrant
+  script('Docker Desktop.exe', `echo x >> "${dir}/launched"; (sleep 2; ln -sfn "${dir}/docker" "${dir}/bin/docker"; touch "${dir}/ready") &`);
+  symlinkSync('/usr/bin/ln', join(dir, 'bin/ln'));
+  try {
+    const { code, output } = await run([], { PATH });
+    assert.equal(code, 0, output);
+    assert.match(output, /Commande docker de Linux absente : normal si Docker Desktop est arrêté/);
+    assert.match(output, /Docker Desktop lancé, une seule fois/);
+    assert.doesNotMatch(output, /npipe|incohérent/);
+    assert.ok(!mutated(), 'le docker de Windows a été appelé');
+  } finally {
+    rmSync(join(dir, 'bin'), { recursive: true });
+    rmSync(join(dir, 'windows'), { recursive: true });
+    script('Docker Desktop.exe', LAUNCH);
+  }
+});
+
+test('intégration WSL2 désactivée : la case à cocher, en moins de 10 s', { skip: !isWsl }, async () => {
+  const PATH = withoutLinuxDocker();
+  windowsDocker('echo 99.0.0');
+  const { code, output, seconds } = await run([], { PATH, FILES: ['gui'] });
+  assert.equal(code, 20, output);
+  assert.ok(seconds < 10, `${seconds} s`);
+  assert.ok(output.includes(`WSL integration : cochez « ${process.env.WSL_DISTRO_NAME} »`), output);
+  // rien n'est lancé ni arrêté d'autorité
+  assert.ok(!existsSync(join(dir, 'launched')));
+  assert.doesNotMatch(output, /wsl --shutdown/);
+});
+
+test('socket absent, moteur prêt côté Windows : même diagnostic, aussi avec --doctor', { skip: !isWsl }, async () => {
+  windowsDocker('echo 99.0.0');
+  const { code, output, seconds } = await run([], { FILES: ['gui'] });
+  assert.equal(code, 20, output);
+  assert.ok(seconds < 10, `${seconds} s`);
+  assert.ok(output.includes(`${dir}/docker.sock absent`), output);
+  const doctor = await run(['--doctor'], { FILES: ['gui'] });
+  assert.equal(doctor.code, 20, doctor.output);
+  assert.match(doctor.output, /WSL integration : cochez/);
+});
+
+test('accès au socket refusé : groupe docker, sans ouvrir Docker Desktop', async () => {
+  const { code, output, seconds } = await run([], { DENIED: '1' });
+  assert.equal(code, 20, output);
+  assert.match(output, /usermod -aG docker/);
+  assert.ok(seconds < 10, `${seconds} s`);
+  assert.ok(!existsSync(join(dir, 'launched')));
+});
+
+test('socket sans droits : reconnu avant même la réponse du moteur', { skip: process.getuid?.() === 0 }, async () => {
+  const path = join(dir, 'ferme.sock');
+  const socket = createSocket().listen(path);
+  await new Promise((done) => socket.once('listening', done));
+  chmodSync(path, 0o000);
+  try {
+    const { code, output, seconds } = await run([], { FILES: ['gui'], DEFAULT_HOST: `unix://${path}` });
+    assert.equal(code, 20, output);
+    assert.ok(output.includes(`Accès refusé à ${path}`), output);
+    assert.ok(seconds < 10, `${seconds} s`);
+  } finally {
+    socket.close();
+  }
+});
+
+const nativeLinux = () => {
+  writeFileSync(join(dir, 'osrelease'), '6.8.0-generic\n');
+  return { WSL_DISTRO_NAME: '', PF_OSRELEASE: join(dir, 'osrelease') };
+};
+
+test('Linux natif : ni WSL, ni Docker Desktop, ni avertissement', async () => {
+  const { code, output } = await run([], { ...nativeLinux(), FILES: ['ready'] });
+  assert.equal(code, 0, output);
+  assert.match(output, /Système : linux/);
+  assert.match(output, /Pas de WSL2 sur ce système/);
+  assert.doesNotMatch(output, /ALERTE|WSL integration/);
+});
+
+test('Linux natif, moteur arrêté : attente bornée, rien de lancé', async () => {
+  const { code, output } = await run(['--timeout', '3'], nativeLinux());
+  assert.equal(code, 40, output);
+  assert.match(output, /systemctl start docker/);
+  assert.ok(!existsSync(join(dir, 'launched')));
 });
 
 test('port occupé : nommé dès la première étape', async () => {

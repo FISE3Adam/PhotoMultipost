@@ -10,10 +10,11 @@ export const LOG_FILE =
   process.env.PF_LOG_FILE || join(ROOT, '.cache/logs/postiz-start.log');
 
 const isWindows = process.platform === 'win32';
+// PF_OSRELEASE : fichier factice, pour simuler un Linux natif dans scripts/test
 const isWsl =
   process.platform === 'linux' &&
   (!!process.env.WSL_DISTRO_NAME ||
-    /microsoft/i.test(readFileSync('/proc/version', 'utf8')));
+    /microsoft/i.test(readFileSync(process.env.PF_OSRELEASE || '/proc/sys/kernel/osrelease', 'utf8')));
 const SYSTEM32 =
   process.env.PF_SYSTEM32 || // outils factices, pour scripts/test
   (isWindows

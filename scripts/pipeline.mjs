@@ -6,6 +6,7 @@ import { createReporter, closeLog, EXIT, openLog, setSecrets, setVerbose, StepEr
 import { attach, killAll, run } from './lib/proc.mjs';
 import { backup, restore } from './lib/backup.mjs';
 import { checkEnvironment, checkWsl, ensureDesktop, waitEngine } from './lib/checks.mjs';
+import { chooseEngine, findBlocker, findDocker } from './lib/engine.mjs';
 import { checkHttp, startContainers } from './lib/start.mjs';
 import {
   LOG_FILE, PROFILES, ROOT, compose, containers, hasCrashed, localUrl, platform, publicUrl, readEnv, resolveProfiles,
@@ -127,7 +128,12 @@ const start = async (options, env) => {
     );
     await stage(4, 'Moteur Docker', async (report) => {
       if (doctor && !engine.ready) {
-        throw new StepError(EXIT.docker, `Moteur Docker non joignable : ${engine.state}${engine.error ? ` (${engine.error})` : ''}`);
+        const blocker = await findBlocker(engine);
+        throw new StepError(
+          EXIT.docker,
+          blocker?.message || `Moteur Docker non joignable : ${engine.state}${engine.error ? ` (${engine.error})` : ''}`,
+          blocker?.hints
+        );
       }
       await waitEngine(report, { engine, timeout: seconds(180) });
     });
@@ -210,6 +216,19 @@ const main = async () => {
   setVerbose(!!(options.verbose || options.debug));
 
   const { command, rest } = options;
+  // « start » le fait à l'étape 1, et sait attendre que docker apparaisse
+  if (command !== 'start') {
+    try {
+      if (!findDocker().path && platform.isWsl) {
+        throw new StepError(EXIT.docker, 'Commande docker de Linux absente : Docker Desktop est fermé, ou son intégration WSL2 est inactive', [
+          'Diagnostic sans rien modifier : scripts/pf postiz --doctor',
+        ]);
+      }
+      await chooseEngine(createReporter());
+    } catch (error) {
+      return fail(error);
+    }
+  }
   if (command === 'logs') {
     process.chdir(ROOT);
     return attach('docker', ['compose', '--profile', '*', 'logs', '-f', '--tail', '100', ...rest]);
