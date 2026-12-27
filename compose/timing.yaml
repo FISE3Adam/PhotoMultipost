@@ -1,0 +1,81 @@
+# Profil « timing » : indicateur des meilleurs horaires (voir timing-advisor/).
+# Postiz fonctionne à l'identique sans lui, l'indicateur est alors masqué.
+# Rotation des journaux (réglable dans .env).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "${LOG_MAX_SIZE:-10m}"
+    max-file: "${LOG_MAX_FILE:-3}"
+
+services:
+  # Crée ou met à jour le rôle PostgreSQL en lecture seule, puis s'arrête.
+  timing-db-init:
+    profiles: [timing]
+    container_name: timing-db-init
+    image: postgres:17.12-alpine
+    restart: "no"
+    logging: *default-logging
+    environment:
+      PGHOST: postiz-postgres
+      PGUSER: postiz-user
+      PGPASSWORD: postiz-password
+      PGDATABASE: postiz-db-local
+      READER_PASSWORD: ${TIMING_DB_PASSWORD:-timing-reader-password}
+    command: ["sh", "-c", "exec psql -Xq -v reader_password=\"$$READER_PASSWORD\" -f /sql/reader-role.sql"]
+    volumes:
+      - ./timing-advisor/sql:/sql:ro
+    networks:
+      - postiz-network
+    depends_on:
+      # Postiz crée les tables à son démarrage
+      postiz:
+        condition: service_healthy
+
+  timing-advisor:
+    profiles: [timing]
+    # Après une modification de ./timing-advisor : incrémenter le suffixe du tag.
+    build: ./timing-advisor
+    image: timing-advisor-local:1.0.0-1
+    pull_policy: missing
+    container_name: timing-advisor
+    mem_limit: ${TIMING_MEM_LIMIT:-160m}
+    restart: unless-stopped
+    logging: *default-logging
+    # utilisateur « node » (voir le Dockerfile), rien d'inscriptible hors /data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PGHOST: postiz-postgres
+      PGUSER: timing_reader
+      PGPASSWORD: ${TIMING_DB_PASSWORD:-timing-reader-password}
+      PGDATABASE: postiz-db-local
+      TIMING_POSTIZ_URL: http://postiz:5000/api
+      TIMING_DEFAULT_TZ: ${TIMING_DEFAULT_TZ:-Europe/Paris}
+      TIMING_TARGET_TZS: ${TIMING_TARGET_TZS:-}
+      TIMING_SYNC_INTERVAL_MIN: ${TIMING_SYNC_INTERVAL_MIN:-360}
+      TIMING_REFRESH_COOLDOWN_MIN: ${TIMING_REFRESH_COOLDOWN_MIN:-15}
+    volumes:
+      - timing-data:/data
+    ports:
+      - "127.0.0.1:${TIMING_PORT:-4010}:4010"
+    networks:
+      - postiz-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4010/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+      start_interval: 1s
+    depends_on:
+      timing-db-init:
+        condition: service_completed_successfully
+
+volumes:
+  timing-data:
+    external: false
+
+networks:
+  postiz-network:
+    external: false

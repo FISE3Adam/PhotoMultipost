@@ -1,0 +1,4 @@
+# cmd exige des fins de ligne Windows ; un correctif ne doit pas changer d’un octet
+*.cmd text eol=crlf
+*.sh text eol=lf
+*.patch -text

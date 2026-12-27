@@ -1,0 +1,15 @@
+{
+  "name": "timing-advisor",
+  "version": "1.0.0",
+  "description": "Meilleurs horaires de publication, calculés sur l'historique réel des comptes connectés à Postiz",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
+  }
+}

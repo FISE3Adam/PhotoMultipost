@@ -21,21 +21,115 @@ of configuration settings.
 
 ### Start and stop
 
-Fill in `.env`, then:
 ```
-scripts/postiz.sh            # start; prints the address once everything is ready
-scripts/postiz.sh stop       # stop; all data is kept
-scripts/postiz.sh restart | status | logs
+cp .env.example .env         # first time only, then fill it in
+scripts/pf postiz            # start; checks and shows each step, with a time limit
+scripts/pf postiz stop       # stop; all data is kept
+scripts/pf postiz status | restart | logs [service]
+scripts/pf postiz --doctor   # read-only diagnosis, changes nothing
+scripts/pf postiz --help     # every option
 ```
+
+- From PowerShell or cmd: `scripts\pf.cmd postiz …`, same options. Inside a
+  `\\wsl.localhost\…` folder it runs the command in WSL; elsewhere it uses Node.js
+  for Windows.
+- To type `pf postiz` from anywhere in WSL: `ln -s "$PWD/scripts/pf" ~/.local/bin/pf`.
+- `scripts/postiz.sh` and `scripts/start.sh` still work; they call the same program.
 
 The app answers at the public address of `FRONTEND_URL` (through the Cloudflare
 tunnel) and, on this computer only, at http://localhost:4007.
 
+If Docker Desktop is closed it is opened once, then its engine is polled with a
+6 second limit per attempt, 180 seconds in total (`--timeout`). Nothing is ever
+restarted or shut down for you. The full log, secrets masked, is in
+`.cache/logs/postiz-start.log`.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | ready |
+| 2 | invalid command or option |
+| 10 | environment: missing tool or setting, disk full |
+| 12 | port already in use (the program is named) |
+| 20 | WSL or Docker |
+| 30 | a container failed (its last log lines are shown) |
+| 40 | time limit reached |
+| 50 | containers run but the app does not answer |
+| 130 | interrupted with Ctrl+C |
+
+### Profiles
+
+`docker-compose.yaml` only includes the files of `compose/`:
+
+| Profile | Services | Memory at rest |
+|---|---|---|
+| core (always on) | Postiz, PostgreSQL, Redis, Temporal with its database and Elasticsearch, Cloudflare tunnel | about 2.2 GB |
+| `timing` | best times to post | about 40 MB |
+| `extras` | Spotlight (http://localhost:8969) | |
+| `debug` | Temporal UI (:8080), Temporal command line, Adminer (:8081) | |
+
+Set `COMPOSE_PROFILES` in `.env`, or use `--profile core|timing|full` for one start.
+Services outside the chosen profiles are stopped, their data stays.
+
+Elasticsearch stays in the core because Postiz searches Temporal workflows by
+custom attributes. So does the tunnel: Postiz sets secure cookies, so signing in
+only works through the public address.
+
+Ports are published on `127.0.0.1` only. Memory limits, ports and log rotation are
+settings in `.env` (see `.env.example`). Secrets reach the containers as files, so
+`docker inspect` does not show them.
+
+### Best times to post
+
+With the `timing` profile, the composer shows how good the current hour is for the
+selected channel, the next good slot, and a "Use this slot" button. A date you picked
+yourself is only replaced after you confirm. "Details" opens the week as a heatmap,
+by channel, content type and target audience.
+
+Every score says where it comes from:
+
+- **Real account data**: at least 30 usable posts, no generic value involved.
+- **Mixed**: 5 to 29 posts, completed by general guidelines.
+- **Initial heuristic**: fewer than 5 posts, general guidelines only.
+
+`timing-advisor/` reads the statistics of your own channels through the official APIs
+(Instagram, Facebook, Pinterest, TikTok, YouTube, Reddit; not Threads or Tumblr),
+every 6 hours. It keeps dates and counters in its own SQLite volume, never text,
+images or tokens. Its PostgreSQL role is read-only and limited to the columns it
+needs; Postiz alone renews tokens. If a network fails, the last known data stays with
+its date and the reason is shown. If the service is off, the banner is hidden and
+Postiz works as before.
+
+To turn it off: `ENABLE_TIMING_ADVISOR=false` in `.env`, then start again.
+
+### Backup and restore
+
+```
+scripts/pf postiz backup                       # about a minute offline
+scripts/pf postiz restore 2026-12-27_021152    # asks for confirmation
+```
+
+A backup is a folder in `backups/`: every volume (databases, media, queue, timing
+history), `.env` and the Compose files, with checksums. It contains your accounts'
+access tokens: keep it private. `restore` checks every file first and backs up the
+current data before replacing it. A different `.env` is never overwritten, it is
+written next to it as `.env.restored`.
+
 ### The local image
 
-`postiz/` adds a few fixes to the official, pinned Postiz image (`postiz/patches/`
-holds the source changes). It is built on the first start only: about five minutes
-and 4 GB of free memory. Editing `.env` or `docker-compose.yaml` never rebuilds it.
+`postiz/` adds a few fixes to the official, pinned Postiz image. The source changes
+are in `postiz/patches/`: `0001` smart close of the composer, `0002` best times to
+post. It is built on the first start only: about five minutes and 4 GB of free
+memory. Editing `.env` or the Compose files never rebuilds it.
 
-To update Postiz, change `POSTIZ_VERSION` in `postiz/Dockerfile` and the tag in
-`docker-compose.yaml`. If a patch no longer applies, the build stops there.
+- To update Postiz: change `POSTIZ_VERSION` in `postiz/Dockerfile` and the tag in
+  `compose/core.yaml`. If a patch no longer applies, the build stops there.
+- To remove a change: delete its patch, raise the suffix of the tag (`…-3`), start.
+- To go back to an earlier version: `git checkout <commit>`, start. For a version
+  that changed the database, restore the backup made before it.
+
+### Tests
+
+```
+node --test scripts/test/pipeline.test.mjs     # start-up scenarios, with a fake docker
+cd timing-advisor && npm ci && npm test
+```

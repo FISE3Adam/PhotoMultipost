@@ -1,0 +1,388 @@
+# Socle : tout ce qu'il faut pour publier, toujours démarré.
+# Rotation des journaux (réglable dans .env).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "${LOG_MAX_SIZE:-10m}"
+    max-file: "${LOG_MAX_FILE:-3}"
+
+services:
+  postiz:
+    # Image officielle épinglée + correctifs de ./postiz (voir postiz/Dockerfile).
+    # Construite au premier lancement seulement ; .env et ce fichier ne la
+    # reconstruisent pas. Après une modification de ./postiz : incrémenter le
+    # suffixe du tag (…-3), le lancement suivant la reconstruira.
+    build: ./postiz
+    image: postiz-local:v2.30.0-2
+    pull_policy: missing
+    mem_limit: ${POSTIZ_MEM_LIMIT:-2g}
+    cpus: ${POSTIZ_CPUS:-0} # 0 : sans limite
+    # Laisse pm2 arrêter proprement les trois services (kill_timeout : 8 s).
+    stop_grace_period: 20s
+    container_name: postiz
+    restart: unless-stopped
+    logging: *default-logging
+    # Les secrets de .env arrivent par des fichiers, chargés au démarrage : ils
+    # n'apparaissent pas dans « docker inspect ».
+    secrets:
+      - JWT_SECRET
+    # même chose pour les réseaux, qui peuvent être absents de .env
+    configs:
+      - source: FACEBOOK_APP_SECRET
+        target: /run/secrets/FACEBOOK_APP_SECRET
+      - source: THREADS_APP_SECRET
+        target: /run/secrets/THREADS_APP_SECRET
+      - source: PINTEREST_CLIENT_SECRET
+        target: /run/secrets/PINTEREST_CLIENT_SECRET
+      - source: TIKTOK_CLIENT_SECRET
+        target: /run/secrets/TIKTOK_CLIENT_SECRET
+      - source: TUMBLR_CLIENT_SECRET
+        target: /run/secrets/TUMBLR_CLIENT_SECRET
+      - source: YOUTUBE_CLIENT_SECRET
+        target: /run/secrets/YOUTUBE_CLIENT_SECRET
+      - source: REDDIT_CLIENT_SECRET
+        target: /run/secrets/REDDIT_CLIENT_SECRET
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        for file in /run/secrets/*; do
+          export "$${file##*/}=$$(cat "$$file")"
+        done
+        exec docker-entrypoint.sh "$$@"
+      - postiz
+    command: ["sh", "/app/start.sh"]
+    environment:
+      # === Required Settings
+      MAIN_URL: "${MAIN_URL}"
+      FRONTEND_URL: "${FRONTEND_URL}"
+      NEXT_PUBLIC_BACKEND_URL: "${NEXT_PUBLIC_BACKEND_URL}"
+      DATABASE_URL: 'postgresql://postiz-user:postiz-password@postiz-postgres:5432/postiz-db-local'
+      REDIS_URL: 'redis://postiz-redis:6379'
+      BACKEND_INTERNAL_URL: 'http://localhost:3000'
+      TEMPORAL_ADDRESS: "temporal:7233"
+      IS_GENERAL: 'true'
+      DISABLE_REGISTRATION: 'true'
+      DISABLE_IMAGE_COMPRESSION: 'true'
+      RUN_CRON: 'true'
+
+      # === Storage Settings
+      STORAGE_PROVIDER: 'local'
+      UPLOAD_DIRECTORY: '/uploads'
+      NEXT_PUBLIC_UPLOAD_DIRECTORY: '/uploads'
+
+      # === Cloudflare (R2) Settings
+      # STORAGE_PROVIDER: 'cloudflare'
+      # CLOUDFLARE_ACCOUNT_ID: 'your-account-id'
+      # CLOUDFLARE_ACCESS_KEY: 'your-access-key'
+      # CLOUDFLARE_SECRET_ACCESS_KEY: 'your-secret-access-key'
+      # CLOUDFLARE_BUCKETNAME: 'your-bucket-name'
+      # CLOUDFLARE_BUCKET_URL: 'https://your-bucket-url.r2.cloudflarestorage.com/'
+      # CLOUDFLARE_REGION: 'auto'
+
+      # === Social Media API Settings
+      X_API_KEY: ''
+      X_API_SECRET: ''
+      LINKEDIN_CLIENT_ID: ''
+      LINKEDIN_CLIENT_SECRET: ''
+      REDDIT_CLIENT_ID: "${REDDIT_CLIENT_ID:-}"
+      GITHUB_CLIENT_ID: ''
+      GITHUB_CLIENT_SECRET: ''
+      BEEHIIVE_API_KEY: ''
+      BEEHIIVE_PUBLICATION_ID: ''
+      THREADS_APP_ID: "${THREADS_APP_ID}"
+      FACEBOOK_APP_ID: "${FACEBOOK_APP_ID}"
+      YOUTUBE_CLIENT_ID: "${YOUTUBE_CLIENT_ID:-}"
+      TIKTOK_CLIENT_ID: "${TIKTOK_CLIENT_ID:-}"
+      PINTEREST_CLIENT_ID: "${PINTEREST_CLIENT_ID}"
+      DRIBBBLE_CLIENT_ID: ''
+      DRIBBBLE_CLIENT_SECRET: ''
+      DISCORD_CLIENT_ID: ''
+      DISCORD_CLIENT_SECRET: ''
+      DISCORD_BOT_TOKEN_ID: ''
+      SLACK_ID: ''
+      SLACK_SECRET: ''
+      SLACK_SIGNING_SECRET: ''
+      TUMBLR_CLIENT_ID: "${TUMBLR_CLIENT_ID}"
+      MASTODON_URL: '' #'https://mastodon.social'
+      MASTODON_CLIENT_ID: ''
+      MASTODON_CLIENT_SECRET: ''
+
+      # === OAuth & Authentik Settings
+      # NEXT_PUBLIC_POSTIZ_OAUTH_DISPLAY_NAME: 'Authentik'
+      # NEXT_PUBLIC_POSTIZ_OAUTH_LOGO_URL: 'https://raw.githubusercontent.com/walkxcode/dashboard-icons/master/png/authentik.png'
+      # POSTIZ_GENERIC_OAUTH: 'false'
+      # POSTIZ_OAUTH_URL: 'https://auth.example.com'
+      # POSTIZ_OAUTH_AUTH_URL: 'https://auth.example.com/application/o/authorize'
+      # POSTIZ_OAUTH_TOKEN_URL: 'https://auth.example.com/application/o/token'
+      # POSTIZ_OAUTH_USERINFO_URL: 'https://authentik.example.com/application/o/userinfo'
+      # POSTIZ_OAUTH_CLIENT_ID: ''
+      # POSTIZ_OAUTH_CLIENT_SECRET: ''
+      # POSTIZ_OAUTH_SCOPE: "openid profile email"  # Optional: uncomment to override default scope
+
+      # === Sentry
+
+      # NEXT_PUBLIC_SENTRY_DSN: 'http://spotlight:8969/stream'
+      # SENTRY_SPOTLIGHT: '1'
+
+      # === Misc Settings
+      OPENAI_API_KEY: ''
+      NEXT_PUBLIC_DISCORD_SUPPORT: ''
+      NEXT_PUBLIC_POLOTNO: ''
+      API_LIMIT: 30
+
+      # === Payment / Stripe Settings
+      FEE_AMOUNT: 0.05
+      STRIPE_PUBLISHABLE_KEY: ''
+      STRIPE_SECRET_KEY: ''
+      STRIPE_SIGNING_KEY: ''
+      STRIPE_SIGNING_KEY_CONNECT: ''
+
+      # === Developer Settings
+      NX_ADD_PLUGINS: false
+      NEXT_TELEMETRY_DISABLED: '1'
+
+      # === Short Link Service Settings (Optional - leave blank if unused)
+      # DUB_TOKEN: ""
+      # DUB_API_ENDPOINT: "https://api.dub.co"
+      # DUB_SHORT_LINK_DOMAIN: "dub.sh"
+      # SHORT_IO_SECRET_KEY: ""
+      # KUTT_API_KEY: ""
+      # KUTT_API_ENDPOINT: "https://kutt.it/api/v2"
+      # KUTT_SHORT_LINK_DOMAIN: "kutt.it"
+      # LINK_DRIP_API_KEY: ""
+      # LINK_DRIP_API_ENDPOINT: "https://api.linkdrip.com/v1/"
+      # LINK_DRIP_SHORT_LINK_DOMAIN: "dripl.ink"
+
+    volumes:
+      - postiz-config:/config/
+      - postiz-uploads:/uploads/
+    ports:
+      # Cet ordinateur seulement : l'accès public passe par le tunnel Cloudflare.
+      - "127.0.0.1:${POSTIZ_PORT:-4007}:5000"
+    networks:
+      - postiz-network
+      - temporal-network
+    # Sain uniquement quand le frontend (/) ET l'API (/api/) répondent via nginx.
+    # start_interval : sonde toutes les 2 s pendant le boot -> "ready" dès que
+    # c'est prêt, au lieu d'attendre le prochain tick de 30 s.
+    healthcheck:
+      test: ["CMD", "node", "-e", "const h=require('http');const c=p=>new Promise((ok,ko)=>{const r=h.get('http://localhost:5000'+p,s=>{s.resume();s.statusCode<500?ok():ko()});r.on('error',ko);r.setTimeout(4000,()=>{r.destroy();ko()})});Promise.all([c('/'),c('/api/')]).then(()=>process.exit(0),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 240s
+      start_interval: 2s
+    depends_on:
+      postiz-postgres:
+        condition: service_healthy
+      postiz-redis:
+        condition: service_healthy
+      temporal:
+        condition: service_healthy
+
+  postiz-postgres:
+    image: postgres:17.12-alpine
+    container_name: postiz-postgres
+    mem_limit: ${POSTGRES_MEM_LIMIT:-384m}
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      POSTGRES_PASSWORD: postiz-password
+      POSTGRES_USER: postiz-user
+      POSTGRES_DB: postiz-db-local
+    volumes:
+      - postgres-volume:/var/lib/postgresql/data
+    networks:
+      - postiz-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postiz-user -d postiz-db-local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+      start_interval: 1s
+
+  postiz-redis:
+    image: redis:7.2.17
+    container_name: postiz-redis
+    mem_limit: ${REDIS_MEM_LIMIT:-128m}
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+      start_interval: 1s
+    volumes:
+      - postiz-redis-data:/data
+    networks:
+      - postiz-network
+
+  # -----------------------
+  # Temporal Stack
+  # -----------------------
+  temporal-elasticsearch:
+    container_name: temporal-elasticsearch
+    mem_limit: ${ELASTICSEARCH_MEM_LIMIT:-1g}
+    image: elasticsearch:7.17.27
+    restart: unless-stopped
+    logging: *default-logging
+    # Conservé : Postiz interroge la visibilité Temporal (workflow.list par
+    # postId/organizationId) pour retrouver/annuler les posts planifiés.
+    # On coupe seulement les modules ES inutiles ici (GeoIP, Machine Learning).
+    environment:
+      - cluster.routing.allocation.disk.threshold_enabled=true
+      - cluster.routing.allocation.disk.watermark.low=512mb
+      - cluster.routing.allocation.disk.watermark.high=256mb
+      - cluster.routing.allocation.disk.watermark.flood_stage=128mb
+      - discovery.type=single-node
+      # TieredStopAtLevel=1 : compilation légère, démarrage plus court (l'index est minuscule).
+      - ES_JAVA_OPTS=-Xms256m -Xmx256m -XX:TieredStopAtLevel=1
+      - xpack.security.enabled=false
+      - xpack.ml.enabled=false
+      - xpack.watcher.enabled=false
+      - ingest.geoip.downloader.enabled=false
+    networks:
+      - temporal-network
+    expose:
+      - 9200
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS \"http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s\" || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+      start_interval: 2s
+    volumes:
+      - temporal-elasticsearch-data:/usr/share/elasticsearch/data
+
+  temporal-postgresql:
+    container_name: temporal-postgresql
+    mem_limit: ${POSTGRES_MEM_LIMIT:-384m}
+    image: postgres:16.13
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      POSTGRES_PASSWORD: temporal
+      POSTGRES_USER: temporal
+    networks:
+      - temporal-network
+    expose:
+      - 5432
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+      start_interval: 1s
+    volumes:
+      - temporal-postgres-data:/var/lib/postgresql/data
+
+  temporal:
+    container_name: temporal
+    mem_limit: ${TEMPORAL_MEM_LIMIT:-512m}
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "127.0.0.1:${TEMPORAL_PORT:-7233}:7233"
+    image: temporalio/auto-setup:1.28.1
+    depends_on:
+      temporal-postgresql:
+        condition: service_healthy
+      temporal-elasticsearch:
+        condition: service_healthy
+    environment:
+      - DB=postgres12
+      - DB_PORT=5432
+      - POSTGRES_USER=temporal
+      - POSTGRES_PWD=temporal
+      - POSTGRES_SEEDS=temporal-postgresql
+      - DYNAMIC_CONFIG_FILE_PATH=config/dynamicconfig/development-sql.yaml
+      - ENABLE_ES=true
+      - ES_SEEDS=temporal-elasticsearch
+      - ES_VERSION=v7
+      - TEMPORAL_NAMESPACE=default
+    networks:
+      - temporal-network
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "temporal:7233"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+      start_interval: 2s
+    volumes:
+      - ./dynamicconfig:/etc/temporal/config/dynamicconfig
+    labels:
+      kompose.volume.type: configMap
+
+  # Accès public. Dans le socle : l'adresse de FRONTEND_URL passe par ce tunnel,
+  # la connexion à Postiz exige cette adresse, et les réseaux viennent y chercher
+  # les photos à publier.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.2
+    container_name: postiz-tunnel
+    mem_limit: 128m
+    restart: unless-stopped
+    logging: *default-logging
+    # le jeton arrive par un fichier : absent de la commande et de "docker inspect"
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN_FILE: /run/secrets/tunnel_token
+    secrets:
+      - tunnel_token
+    networks:
+      - postiz-network
+
+# Lus dans .env par Compose, au moment de créer les conteneurs.
+secrets:
+  tunnel_token:
+    environment: CLOUDFLARE_TUNNEL_TOKEN
+  JWT_SECRET:
+    environment: JWT_SECRET
+
+configs:
+  FACEBOOK_APP_SECRET:
+    content: "${FACEBOOK_APP_SECRET:-}\n"
+  THREADS_APP_SECRET:
+    content: "${THREADS_APP_SECRET:-}\n"
+  PINTEREST_CLIENT_SECRET:
+    content: "${PINTEREST_CLIENT_SECRET:-}\n"
+  TIKTOK_CLIENT_SECRET:
+    content: "${TIKTOK_CLIENT_SECRET:-}\n"
+  TUMBLR_CLIENT_SECRET:
+    content: "${TUMBLR_CLIENT_SECRET:-}\n"
+  YOUTUBE_CLIENT_SECRET:
+    content: "${YOUTUBE_CLIENT_SECRET:-}\n"
+  REDDIT_CLIENT_SECRET:
+    content: "${REDDIT_CLIENT_SECRET:-}\n"
+
+volumes:
+  postgres-volume:
+    external: false
+
+  postiz-redis-data:
+    external: false
+
+  postiz-config:
+    external: false
+
+  postiz-uploads:
+    external: false
+
+  temporal-postgres-data:
+    external: false
+
+  temporal-elasticsearch-data:
+    external: false
+
+networks:
+  postiz-network:
+    external: false
+  temporal-network:
+    driver: bridge
+    name: temporal-network

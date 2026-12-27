@@ -1,2 +1,7 @@
 .vscode
 .env
+.env.restored
+# journaux de démarrage et sauvegardes (contiennent des accès)
+.cache/
+backups/
+node_modules/

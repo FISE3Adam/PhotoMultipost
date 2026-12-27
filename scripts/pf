@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# pf postiz [commande] [options] : voir "scripts/pf postiz --help".
+# Pour l'appeler de partout : ln -s "$PWD/scripts/pf" ~/.local/bin/pf
+exec bash "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/postiz.sh" "$@"

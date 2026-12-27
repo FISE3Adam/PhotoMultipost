@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1
 # Image Postiz officielle (version épinglée) + correctifs locaux versionnés :
-#   patches/        correctifs du code source de l'interface (fermeture du composeur)
-#   nginx.conf      keep-alive, compression, cache des fichiers statiques
+#   patches/        correctifs du code source de l'interface, dans l'ordre :
+#                   0001 fermeture du composeur, 0002 meilleurs horaires
+#   nginx.conf      keep-alive, compression, cache des fichiers statiques, accès
+#                   au service timing-advisor
 #   start.sh / processes.config.cjs   démarrage plus rapide et arrêt propre
 # Construite une seule fois : modifier .env ou le compose ne la reconstruit pas.
 # Mise à jour de Postiz : changer POSTIZ_VERSION ici ET le tag dans

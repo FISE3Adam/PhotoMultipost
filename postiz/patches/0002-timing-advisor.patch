@@ -1,0 +1,1234 @@
+diff --git a/apps/frontend/src/components/new-launch/manage.modal.tsx b/apps/frontend/src/components/new-launch/manage.modal.tsx
+index 7df144e..d85dbbd 100644
+--- a/apps/frontend/src/components/new-launch/manage.modal.tsx
++++ b/apps/frontend/src/components/new-launch/manage.modal.tsx
+@@ -83,6 +83,7 @@ import {
+ import { useHasScroll } from '@gitroom/frontend/components/ui/is.scroll.hook';
+ import { useShortlinkPreference } from '@gitroom/frontend/components/settings/shortlink-preference.component';
+ import dayjs from 'dayjs';
++import { TimingAdvisor } from '@gitroom/frontend/components/new-launch/timing.advisor';
+ import { Button } from '@gitroom/react/form/button';
+ import SafeImage from '@gitroom/react/helpers/safe.image';
+ import { useClickOutside } from '@mantine/hooks';
+@@ -203,6 +204,13 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
+     [channelDate, current]
+   );
+ 
++  // a date picked by hand is never replaced without asking
++  const dateByHand = useRef(false);
++  const pickDate = (newDate: dayjs.Dayjs) => {
++    dateByHand.current = true;
++    setPickerDate(newDate);
++  };
++
+   // the date sheet applies its changes only on save
+   const [dateDraft, setDateDraft] = useState(date);
+ 
+@@ -1224,7 +1232,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
+           loading={loading}
+         >
+           <DatePicker
+-            onChange={setPickerDate}
++            onChange={pickDate}
+             date={pickerDate}
+             onOpen={() => {
+               setDateDraft(pickerDate);
+@@ -1422,6 +1430,16 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
+             </div>
+           </div>
+         </div>
++        {/* above the date on desktop, under the top bar on phones */}
++        {!dummy && !addEditSets && (
++          <div className="mobile:order-[-1]">
++            <TimingAdvisor
++              date={pickerDate}
++              onChange={setPickerDate}
++              isChosen={() => !!existingData.integration || dateByHand.current}
++            />
++          </div>
++        )}
+         <div className="select-none h-[84px] py-[20px] border-t border-newBorder flex items-center mobile:hidden">
+           <div className="flex-1 flex ps-[20px] gap-[8px]">
+             {/* keep a single tags component mounted, the tags sheet has its own */}
+@@ -1452,7 +1470,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
+                 <div>{t('delete_post', 'Delete Post')}</div>
+               </button>
+             )}
+-            <DatePicker onChange={setPickerDate} date={pickerDate} />
++            <DatePicker onChange={pickDate} date={pickerDate} />
+             {!addEditSets && (
+               <button
+                 disabled={
+@@ -1640,7 +1658,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
+           button={{
+             label: t('save', 'Save'),
+             onClick: () => {
+-              setPickerDate(dateDraft);
++              pickDate(dateDraft);
+               setMobileSheet(null);
+             },
+           }}
+diff --git a/apps/frontend/src/components/new-launch/mobile.top.bar.tsx b/apps/frontend/src/components/new-launch/mobile.top.bar.tsx
+index fc3e6c8..997a5b0 100644
+--- a/apps/frontend/src/components/new-launch/mobile.top.bar.tsx
++++ b/apps/frontend/src/components/new-launch/mobile.top.bar.tsx
+@@ -36,7 +36,7 @@ export const MobileTopBar: FC<{
+   const single = actions.length === 1;
+ 
+   return (
+-    <div className="hidden mobile:flex sticky top-0 z-[450] h-[60px] items-center gap-[8px] px-[16px] bg-newBgColorInner select-none">
++    <div className="hidden mobile:flex mobile:order-[-2] sticky top-0 z-[450] h-[60px] items-center gap-[8px] px-[16px] bg-newBgColorInner select-none">
+       <div
+         onClick={onBack}
+         className="w-[24px] h-[24px] flex justify-center items-center cursor-pointer text-[#A3A3A3]"
+diff --git a/apps/frontend/src/components/new-launch/timing.advisor.tsx b/apps/frontend/src/components/new-launch/timing.advisor.tsx
+new file mode 100644
+index 0000000..07222ae
+--- /dev/null
++++ b/apps/frontend/src/components/new-launch/timing.advisor.tsx
+@@ -0,0 +1,261 @@
++'use client';
++
++import React, { FC, useEffect, useRef, useState } from 'react';
++import clsx from 'clsx';
++import dayjs from 'dayjs';
++import { useShallow } from 'zustand/react/shallow';
++import { useLaunchStore } from '@gitroom/frontend/components/new-launch/store';
++import { useModals } from '@gitroom/frontend/components/layout/new-modal';
++import { newDayjs } from '@gitroom/frontend/components/layout/set.timezone';
++import { TimingDetails } from '@gitroom/frontend/components/new-launch/timing.details';
++import {
++  SourceBadge,
++  StatusMark,
++} from '@gitroom/frontend/components/new-launch/timing.badges';
++import {
++  formatOf,
++  useTimingAdvice,
++  useTimingOverview,
++  useTimingText,
++} from '@gitroom/frontend/components/new-launch/timing.data';
++
++const button =
++  'shrink-0 h-[32px] px-[12px] rounded-[8px] text-[13px] font-[600] outline-none focus-visible:ring-2 focus-visible:ring-[#FC69FF] cursor-pointer';
++
++// The strip of the composer: how good the current hour is for the channel in
++// view, the next good one, and a button to use it
++export const TimingAdvisor: FC<{
++  date: dayjs.Dayjs;
++  onChange: (date: dayjs.Dayjs) => void;
++  // the date is the user's: picked by hand, or the one of an existing post
++  isChosen: () => boolean;
++}> = ({ date, onChange, isChosen }) => {
++  const text = useTimingText();
++  const { t } = text;
++  const modals = useModals();
++  const { data: overview } = useTimingOverview();
++  const { current, selected, global, internal } = useLaunchStore(
++    useShallow((state) => ({
++      current: state.current,
++      selected: state.selectedIntegrations,
++      global: state.global,
++      internal: state.internal,
++    }))
++  );
++
++  const channels = (overview?.enabled ? overview.channels : []).filter((p) =>
++    selected.some((s) => s.integration.id === p.id)
++  );
++  const [chosen, setChosen] = useState('');
++  const channel =
++    channels.find((p) => p.id === current) ||
++    channels.find((p) => p.id === chosen) ||
++    channels[0];
++
++  const values = internal.find((p) => p.integration.id === channel?.id)
++    ?.integrationValue;
++  const media = (values?.length ? values : global)[0]?.media || [];
++  const format = formatOf(media, channel?.network);
++  const { data: advice } = useTimingAdvice(channel?.id, format);
++
++  // the countdown moves on its own
++  const [, tick] = useState(0);
++  useEffect(() => {
++    const timer = setInterval(() => tick((p) => p + 1), 30000);
++    return () => clearInterval(timer);
++  }, []);
++
++  // a date the user chose is only replaced after asking, and every date
++  // replaced from here can be put back
++  const applied = useRef<number | null>(null);
++  const [asking, setAsking] = useState<string | null>(null);
++  const [replaced, setReplaced] = useState<dayjs.Dayjs | null>(null);
++  const confirmRef = useRef<HTMLButtonElement>(null);
++  const latest = useRef(date);
++  latest.current = date;
++
++  const apply = (start: string) => {
++    const next = newDayjs(start);
++    applied.current = next.valueOf();
++    setReplaced(latest.current);
++    setAsking(null);
++    onChange(next);
++  };
++  const request = (start: string) => {
++    const now = latest.current.valueOf();
++    if (now === Date.parse(start)) {
++      return;
++    }
++    if (isChosen() && now !== applied.current) {
++      setAsking(start);
++      return;
++    }
++    apply(start);
++  };
++  useEffect(() => {
++    if (asking) {
++      confirmRef.current?.focus();
++    }
++  }, [asking]);
++  // changed elsewhere since: nothing left to undo or to confirm
++  useEffect(() => {
++    if (date.valueOf() !== applied.current) {
++      setReplaced(null);
++    }
++    setAsking(null);
++  }, [date.valueOf()]);
++
++  if (!channel) {
++    return null;
++  }
++
++  const openDetails = () =>
++    modals.openModal({
++      id: 'timing-details',
++      title: t('timing_title', 'Best times to post'),
++      size: 'min(820px, 100%)',
++      children: (
++        <TimingDetails
++          channels={channels}
++          channel={channel.id}
++          format={format}
++          onUse={(start) => {
++            modals.closeById('timing-details');
++            request(start);
++          }}
++        />
++      ),
++    });
++
++  const next = advice?.recommended;
++  const now = advice?.current;
++
++  return (
++    <div
++      role="region"
++      aria-label={t('timing_title', 'Best times to post')}
++      data-testid="timing-advisor"
++      className="min-h-[52px] py-[10px] px-[20px] mobile:px-[16px] border-t border-newBorder mobile:border-t-0 mobile:border-b flex flex-wrap items-center gap-x-[12px] gap-y-[8px] text-[13px] text-textColor"
++    >
++      {/* only a change of channel or status is worth interrupting for */}
++      <div className="sr-only" aria-live="polite">
++        {now
++          ? `${channel.name} (${channel.network}): ${text.statuses[now.status]}`
++          : ''}
++      </div>
++
++      {channels.length > 1 && current === 'global' ? (
++        <select
++          aria-label={t('timing_channel', 'Channel')}
++          value={channel.id}
++          onChange={(e) => setChosen(e.target.value)}
++          className="h-[32px] max-w-[180px] rounded-[8px] px-[8px] bg-btnSimple text-btnText outline-none focus-visible:ring-2 focus-visible:ring-[#FC69FF] capitalize"
++        >
++          {channels.map((p) => (
++            <option key={p.id} value={p.id}>
++              {p.network} · {p.name}
++            </option>
++          ))}
++        </select>
++      ) : (
++        <span className="capitalize font-[600]">{channel.network}</span>
++      )}
++
++      {!advice || !now ? (
++        <span className="text-textItemBlur">
++          {advice === null
++            ? t('timing_unavailable', 'Best times unavailable for now')
++            : '…'}
++        </span>
++      ) : (
++        <>
++          <span className="flex items-center gap-[6px]">
++            <StatusMark status={now.status} />
++            <span className="font-[600]">{text.statuses[now.status]}</span>
++            <span className="tabular-nums">{now.score}/100</span>
++          </span>
++          <SourceBadge
++            source={advice.confidence.source}
++            n={advice.confidence.n}
++          />
++          <span className="flex-1 min-w-[180px] text-textItemBlur">
++            {asking ? (
++              <span className="text-textColor">
++                {t('timing_replace', 'Replace {{from}} with {{to}}?', {
++                  from: text.date(date.toISOString()),
++                  to: text.date(asking),
++                  interpolation: { escapeValue: false },
++                })}
++              </span>
++            ) : (
++              next && (
++                <>
++                  {t('timing_next', 'Next good slot')}{' '}
++                  <span className="text-textColor font-[600]">
++                    {text.date(next.start)}
++                  </span>{' '}
++                  · {t('timing_in', 'in')} {text.left(next.start)}
++                </>
++              )
++            )}
++          </span>
++          {asking ? (
++            <>
++              <button
++                type="button"
++                ref={confirmRef}
++                onClick={() => apply(asking)}
++                className={clsx(button, 'bg-btnPrimary text-white')}
++              >
++                {t('timing_replace_confirm', 'Replace')}
++              </button>
++              <button
++                type="button"
++                onClick={() => setAsking(null)}
++                className={clsx(button, 'bg-btnSimple text-btnText')}
++              >
++                {t('timing_replace_keep', 'Keep my date')}
++              </button>
++            </>
++          ) : (
++            <>
++              {replaced && (
++                <button
++                  type="button"
++                  onClick={() => {
++                    onChange(replaced);
++                    setReplaced(null);
++                  }}
++                  className={clsx(button, 'bg-btnSimple text-btnText')}
++                >
++                  {t('timing_undo', 'Undo')}
++                </button>
++              )}
++              {next && (
++                <button
++                  type="button"
++                  disabled={date.valueOf() === Date.parse(next.start)}
++                  onClick={() => request(next.start)}
++                  className={clsx(
++                    button,
++                    'bg-btnPrimary text-white disabled:opacity-50 disabled:cursor-default'
++                  )}
++                >
++                  {t('timing_use', 'Use this slot')}
++                </button>
++              )}
++              <button
++                type="button"
++                aria-haspopup="dialog"
++                onClick={openDetails}
++                className={clsx(button, 'bg-btnSimple text-btnText')}
++              >
++                {t('timing_details', 'Details')}
++              </button>
++            </>
++          )}
++        </>
++      )}
++    </div>
++  );
++};
+diff --git a/apps/frontend/src/components/new-launch/timing.badges.tsx b/apps/frontend/src/components/new-launch/timing.badges.tsx
+new file mode 100644
+index 0000000..91e3e86
+--- /dev/null
++++ b/apps/frontend/src/components/new-launch/timing.badges.tsx
+@@ -0,0 +1,57 @@
++'use client';
++
++import React, { FC } from 'react';
++import clsx from 'clsx';
++import {
++  TimingSource,
++  TimingStatus,
++  useTimingText,
++} from '@gitroom/frontend/components/new-launch/timing.data';
++
++// a shape as well as a color for every status
++export const StatusMark: FC<{ status: TimingStatus }> = ({ status }) => (
++  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className="shrink-0">
++    <circle
++      cx="6"
++      cy="6"
++      r="5"
++      fill={status === 'optimal' ? 'var(--new-chart-3)' : 'none'}
++      stroke={
++        status === 'optimal'
++          ? 'var(--new-chart-3)'
++          : status === 'fair'
++          ? 'var(--new-chart-4)'
++          : 'var(--new-textItemBlur)'
++      }
++      strokeWidth="2"
++    />
++    {status === 'fair' && (
++      <path d="M6 1a5 5 0 0 1 0 10z" fill="var(--new-chart-4)" />
++    )}
++  </svg>
++);
++
++export const SourceBadge: FC<{ source: TimingSource; n: number }> = ({
++  source,
++  n,
++}) => {
++  const { t, sources } = useTimingText();
++  return (
++    <span
++      className={clsx(
++        'shrink-0 rounded-[6px] px-[8px] py-[3px] text-[12px] border border-newBorder',
++        source === 'heuristic' ? 'border-dashed text-textItemBlur' : 'text-textColor'
++      )}
++      title={
++        source === 'heuristic'
++          ? t(
++              'timing_source_heuristic_help',
++              'Not enough posts of this account yet: general benchmarks, not measurements'
++            )
++          : undefined
++      }
++    >
++      {sources[source]} · n = {n}
++    </span>
++  );
++};
+diff --git a/apps/frontend/src/components/new-launch/timing.data.ts b/apps/frontend/src/components/new-launch/timing.data.ts
+new file mode 100644
+index 0000000..a9fc40b
+--- /dev/null
++++ b/apps/frontend/src/components/new-launch/timing.data.ts
+@@ -0,0 +1,226 @@
++'use client';
++
++import useSWR from 'swr';
++import i18next from '@gitroom/react/translation/i18next';
++import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
++import { useT } from '@gitroom/react/translation/get.transation.service.client';
++import { getTimezone } from '@gitroom/frontend/components/layout/set.timezone';
++
++// Best posting times, from the optional timing-advisor service. Every answer
++// that is not a real one (service off, starting, unreachable) reads as null, so
++// the composer works the same without it.
++
++export type TimingStatus = 'optimal' | 'fair' | 'quiet';
++export type TimingSource = 'real' | 'mixed' | 'heuristic';
++export type TimingFormat = 'image' | 'carousel' | 'video' | 'pin';
++
++export interface TimingChannel {
++  id: string;
++  network: string;
++  name: string;
++  state:
++    | 'ok'
++    | 'pending'
++    | 'unsupported'
++    | 'disabled'
++    | 'reconnect'
++    | 'scope'
++    | 'rate_limited'
++    | 'error';
++  message: string | null;
++  posts: number;
++  syncedAt: string | null;
++}
++
++export interface TimingSlot {
++  start: string;
++  end: string;
++  score: number;
++  status: TimingStatus;
++  n: number;
++}
++
++export interface TimingCell {
++  start: string | null;
++  score: number;
++  status: TimingStatus;
++  n: number;
++  engagement: number | null;
++}
++
++export interface TimingAdvice {
++  channel: TimingChannel;
++  timezone: string;
++  audience: string;
++  confidence: {
++    source: TimingSource;
++    n: number;
++    formatPosts: number | null;
++    basis: 'format' | 'channel';
++    postsForReal: number;
++  };
++  averageEngagement: number | null;
++  current: TimingSlot & { until: string };
++  recommended: TimingSlot | null;
++  upcoming: TimingSlot[];
++  matrix: TimingCell[][];
++}
++
++export interface TimingOverview {
++  enabled: boolean;
++  timezone: string;
++  audiences: string[];
++  syncing: boolean;
++  refreshInSeconds: number;
++  error: string | null;
++  channels: TimingChannel[];
++}
++
++const options = { shouldRetryOnError: false, revalidateOnFocus: false };
++
++const useLoad = () => {
++  const fetch = useFetch();
++  return async (path: string) => {
++    const response = await fetch(path);
++    return response.ok ? response.json() : null;
++  };
++};
++
++export const useTimingOverview = () => {
++  const load = useLoad();
++  return useSWR<TimingOverview | null>('/timing/status', load, {
++    ...options,
++    refreshInterval: (data) => (data?.syncing ? 2500 : 60000),
++  });
++};
++
++export const useTimingAdvice = (
++  channel?: string,
++  format?: TimingFormat | null,
++  audience?: string
++) => {
++  const load = useLoad();
++  const query = new URLSearchParams({
++    channel: channel || '',
++    ...(format ? { format } : {}),
++    ...(audience ? { audience } : {}),
++  });
++  return useSWR<TimingAdvice | null>(
++    channel ? `/timing/advice?${query}` : null,
++    load,
++    { ...options, refreshInterval: 60000 }
++  );
++};
++
++const VIDEO = /\.(mp4|mov|webm|m4v)(\?|$)/i;
++
++// what is being written, as the advisor names it
++export const formatOf = (
++  media: { path: string }[],
++  network?: string
++): TimingFormat | null => {
++  if (!media.length) {
++    return null;
++  }
++  if (media.some((p) => VIDEO.test(p.path))) {
++    return 'video';
++  }
++  return media.length > 1 ? 'carousel' : network === 'pinterest' ? 'pin' : 'image';
++};
++
++const language = () => (i18next.resolvedLanguage || 'en').replace('_', '-');
++
++export const useTimingText = () => {
++  const t = useT();
++
++  const statuses: Record<TimingStatus, string> = {
++    optimal: t('timing_optimal', 'Optimal'),
++    fair: t('timing_fair', 'Fair'),
++    quiet: t('timing_quiet', 'Quiet'),
++  };
++  const sources: Record<TimingSource, string> = {
++    real: t('timing_source_real', 'Real account data'),
++    mixed: t('timing_source_mixed', 'Mixed'),
++    heuristic: t('timing_source_heuristic', 'Initial heuristic'),
++  };
++  const formats: Record<TimingFormat, string> = {
++    image: t('timing_format_image', 'Single image'),
++    carousel: t('timing_format_carousel', 'Series / carousel'),
++    video: t('timing_format_video', 'Short video'),
++    pin: t('timing_format_pin', 'Pin'),
++  };
++  const states: Record<TimingChannel['state'], string> = {
++    ok: t('timing_state_ok', 'Synced'),
++    pending: t('timing_state_pending', 'First sync pending'),
++    unsupported: t('timing_state_unsupported', 'Network not analysed'),
++    disabled: t('timing_state_disabled', 'Channel disabled'),
++    reconnect: t('timing_state_reconnect', 'Reconnect this channel'),
++    scope: t('timing_state_scope', 'Statistics permission missing'),
++    rate_limited: t('timing_state_rate_limited', 'Rate limit, retried later'),
++    error: t('timing_state_error', 'Last sync failed'),
++  };
++
++  return {
++    t,
++    statuses,
++    sources,
++    formats,
++    states,
++    // a date in the timezone the composer uses
++    date: (iso: string, timezone = getTimezone()) =>
++      new Intl.DateTimeFormat(language(), {
++        weekday: 'short',
++        day: 'numeric',
++        month: 'short',
++        hour: '2-digit',
++        minute: '2-digit',
++        timeZone: timezone,
++      }).format(new Date(iso)),
++    time: (iso: string, timezone = getTimezone()) =>
++      new Intl.DateTimeFormat(language(), {
++        weekday: 'short',
++        hour: '2-digit',
++        minute: '2-digit',
++        timeZone: timezone,
++      }).format(new Date(iso)),
++    // 0 = Monday
++    weekday: (day: number, weekday: 'short' | 'long' = 'short') =>
++      new Intl.DateTimeFormat(language(), { weekday, timeZone: 'UTC' }).format(
++        Date.UTC(2024, 0, 1 + day)
++      ),
++    percent: (value: number) =>
++      new Intl.NumberFormat(language(), {
++        style: 'percent',
++        maximumFractionDigits: 1,
++      }).format(value),
++    ago: (iso: string) => {
++      const minutes = Math.round((Date.parse(iso) - Date.now()) / 60000);
++      const relative = new Intl.RelativeTimeFormat(language(), {
++        numeric: 'auto',
++      });
++      return Math.abs(minutes) < 60
++        ? relative.format(minutes, 'minute')
++        : Math.abs(minutes) < 60 * 36
++        ? relative.format(Math.round(minutes / 60), 'hour')
++        : relative.format(Math.round(minutes / 1440), 'day');
++    },
++    // time left, the two largest units
++    left: (iso: string) => {
++      const minutes = Math.max(
++        1,
++        Math.ceil((Date.parse(iso) - Date.now()) / 60000)
++      );
++      const days = Math.floor(minutes / 1440);
++      const hours = Math.floor((minutes % 1440) / 60);
++      const day = t('timing_day_short', 'd');
++      return days
++        ? `${days} ${day}${hours ? ` ${hours} h` : ''}`
++        : hours
++        ? `${hours} h ${String(minutes % 60).padStart(2, '0')}`
++        : `${minutes} min`;
++    },
++    // Europe/Paris -> Paris
++    city: (timezone: string) =>
++      (timezone.split('/').pop() || timezone).replace(/_/g, ' '),
++  };
++};
+diff --git a/apps/frontend/src/components/new-launch/timing.details.tsx b/apps/frontend/src/components/new-launch/timing.details.tsx
+new file mode 100644
+index 0000000..cf382ae
+--- /dev/null
++++ b/apps/frontend/src/components/new-launch/timing.details.tsx
+@@ -0,0 +1,453 @@
++'use client';
++
++import React, { FC, KeyboardEvent, useEffect, useRef, useState } from 'react';
++import clsx from 'clsx';
++import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
++import {
++  SourceBadge,
++  StatusMark,
++} from '@gitroom/frontend/components/new-launch/timing.badges';
++import {
++  TimingAdvice,
++  TimingCell,
++  TimingChannel,
++  TimingFormat,
++  useTimingAdvice,
++  useTimingOverview,
++  useTimingText,
++} from '@gitroom/frontend/components/new-launch/timing.data';
++
++const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
++const focusRing =
++  'outline-none focus-visible:ring-2 focus-visible:ring-[#FC69FF]';
++const select = clsx(
++  'h-[36px] rounded-[8px] px-[8px] bg-btnSimple text-btnText text-[13px]',
++  focusRing
++);
++
++// one hue, from the surface (quiet) to the full color (best)
++const shade = (score: number) =>
++  `color-mix(in oklab, var(--new-chart-1) ${Math.round(
++    8 + score * 0.92
++  )}%, var(--new-table-header))`;
++
++const Heatmap: FC<{
++  advice: TimingAdvice;
++  secondTimezone?: string;
++  onUse: (start: string) => void;
++}> = ({ advice, secondTimezone, onUse }) => {
++  const text = useTimingText();
++  const { t } = text;
++  // the cell the arrow keys start from, and the one under the pointer
++  const [active, setActive] = useState<[number, number]>([0, 12]);
++  const [shown, setShown] = useState<[number, number] | null>(null);
++  const [picked, setPicked] = useState<[number, number] | null>(null);
++  const grid = useRef<HTMLDivElement>(null);
++
++  const hour = (h: number) => `${String(h).padStart(2, '0')}:00`;
++  const describe = (day: number, h: number, cell: TimingCell) =>
++    [
++      `${text.weekday(day, 'long')} ${hour(h)}–${hour((h + 1) % 24)}`,
++      `${cell.score}/100, ${text.statuses[cell.status]}`,
++      cell.n
++        ? `${t('timing_posts', 'posts')}: ${cell.n}`
++        : t('timing_no_post', 'no post in this slot yet'),
++      cell.engagement !== null
++        ? `${t('timing_engagement', 'average engagement')}: ${text.percent(
++            cell.engagement
++          )}`
++        : '',
++      secondTimezone && cell.start
++        ? `${text.city(secondTimezone)}: ${text.time(
++            cell.start,
++            secondTimezone
++          )}`
++        : '',
++    ].filter(Boolean);
++
++  const move = (event: KeyboardEvent) => {
++    const [day, h] = active;
++    const to: Record<string, [number, number]> = {
++      ArrowUp: [Math.max(0, day - 1), h],
++      ArrowDown: [Math.min(6, day + 1), h],
++      ArrowLeft: [day, Math.max(0, h - 1)],
++      ArrowRight: [day, Math.min(23, h + 1)],
++      Home: [day, 0],
++      End: [day, 23],
++    };
++    const next = to[event.key];
++    if (!next) {
++      return;
++    }
++    event.preventDefault();
++    setActive(next);
++    grid.current
++      ?.querySelector<HTMLElement>(`[data-cell="${next.join('-')}"]`)
++      ?.focus();
++  };
++
++  const tooltip = shown && advice.matrix[shown[0]][shown[1]];
++  const choice = picked && advice.matrix[picked[0]][picked[1]];
++
++  return (
++    <div className="flex flex-col gap-[10px]">
++      <div className="relative" onMouseLeave={() => setShown(null)}>
++        <div
++          ref={grid}
++          role="grid"
++          aria-label={t(
++            'timing_heatmap',
++            'Score of every hour of the week, arrow keys to move'
++          )}
++          onKeyDown={move}
++          className="grid gap-[2px] grid-cols-[34px_repeat(24,minmax(0,1fr))] text-[11px] text-textItemBlur"
++        >
++          <div role="row" className="contents">
++            <div role="columnheader" />
++            {HOURS.map((h) => (
++              <div
++                key={h}
++                role="columnheader"
++                aria-label={hour(h)}
++                className="text-center tabular-nums"
++              >
++                {h % 3 === 0 ? h : ''}
++              </div>
++            ))}
++          </div>
++          {advice.matrix.map((cells, day) => (
++            <div key={day} role="row" className="contents">
++              <div role="rowheader" className="flex items-center">
++                {text.weekday(day)}
++              </div>
++              {cells.map((cell, h) => (
++                <div key={h} role="gridcell">
++                  <button
++                    type="button"
++                    data-cell={`${day}-${h}`}
++                    tabIndex={active[0] === day && active[1] === h ? 0 : -1}
++                    aria-label={describe(day, h, cell).join('. ')}
++                    aria-pressed={picked?.[0] === day && picked?.[1] === h}
++                    onMouseEnter={() => setShown([day, h])}
++                    onFocus={() => {
++                      setActive([day, h]);
++                      setShown([day, h]);
++                    }}
++                    onBlur={() => setShown(null)}
++                    onClick={() => setPicked([day, h])}
++                    style={{ background: shade(cell.score) }}
++                    className={clsx(
++                      'block w-full h-[24px] mobile:h-[28px] rounded-[3px] cursor-pointer',
++                      focusRing,
++                      picked?.[0] === day &&
++                        picked?.[1] === h &&
++                        'ring-2 ring-textColor'
++                    )}
++                  />
++                </div>
++              ))}
++            </div>
++          ))}
++        </div>
++        {shown && tooltip && (
++          <div
++            aria-hidden="true"
++            style={{
++              // next to the cell, on the side that has room
++              ...(shown[0] < 4
++                ? { top: `${((shown[0] + 2.2) / 8) * 100}%` }
++                : { bottom: `${((8 - shown[0] - 0.8) / 8) * 100}%` }),
++              ...(shown[1] < 12
++                ? { left: `${((shown[1] + 1) / 25) * 100}%` }
++                : { right: `${((23 - shown[1]) / 25) * 100}%` }),
++            }}
++            className="absolute z-10 pointer-events-none w-max max-w-[240px] rounded-[8px] border border-newBorder bg-newBgColor text-textColor text-[12px] px-[10px] py-[8px] menu-shadow"
++          >
++            {describe(shown[0], shown[1], tooltip).map((line, index) => (
++              <div key={line} className={clsx(!index && 'font-[600]')}>
++                {line}
++              </div>
++            ))}
++          </div>
++        )}
++      </div>
++      <div className="flex flex-wrap items-center gap-[8px] text-[12px] text-textItemBlur">
++        <span>{t('timing_legend_low', '0 quietest')}</span>
++        <span
++          aria-hidden="true"
++          className="h-[8px] w-[120px] rounded-[4px]"
++          style={{
++            background: `linear-gradient(to right, ${shade(0)}, ${shade(100)})`,
++          }}
++        />
++        <span>{t('timing_legend_high', '100 best hour of the week')}</span>
++        <span className="flex-1 text-end">
++          {t('timing_hours_in', 'Hours of')} {text.city(advice.timezone)}
++        </span>
++      </div>
++      {choice?.start && (
++        <div className="flex flex-wrap items-center gap-[10px] text-[13px] text-textColor">
++          <StatusMark status={choice.status} />
++          <span className="flex-1">
++            {text.date(choice.start)} · {choice.score}/100
++          </span>
++          <UseButton onClick={() => onUse(choice.start!)} />
++        </div>
++      )}
++    </div>
++  );
++};
++
++const UseButton: FC<{ onClick: () => void }> = ({ onClick }) => {
++  const { t } = useTimingText();
++  return (
++    <button
++      type="button"
++      onClick={onClick}
++      className={clsx(
++        'shrink-0 h-[32px] px-[12px] rounded-[8px] text-[13px] font-[600] bg-btnPrimary text-white cursor-pointer',
++        focusRing
++      )}
++    >
++      {t('timing_use', 'Use this slot')}
++    </button>
++  );
++};
++
++export const TimingDetails: FC<{
++  channels: TimingChannel[];
++  channel: string;
++  format: TimingFormat | null;
++  onUse: (start: string) => void;
++}> = (props) => {
++  const text = useTimingText();
++  const { t } = text;
++  const fetch = useFetch();
++  const [channel, setChannel] = useState(props.channel);
++  const [format, setFormat] = useState<TimingFormat | null>(props.format);
++  const [audience, setAudience] = useState<string | undefined>();
++  const first = useRef<HTMLSelectElement>(null);
++  const [wait, setWait] = useState(0);
++
++  const { data: overview, mutate: reloadOverview } = useTimingOverview();
++  const { data: advice, mutate: reloadAdvice } = useTimingAdvice(
++    channel,
++    format,
++    audience
++  );
++
++  useEffect(() => {
++    first.current?.focus();
++  }, []);
++
++  // a finished sync shows its results
++  const syncing = !!overview?.syncing;
++  useEffect(() => {
++    if (!syncing) {
++      reloadAdvice();
++    }
++  }, [syncing]);
++
++  const refresh = async () => {
++    const response = await fetch('/timing/refresh', { method: 'POST' });
++    if (response.status === 429) {
++      const { refreshInSeconds } = await response.json();
++      setWait(refreshInSeconds);
++      return;
++    }
++    setWait(0);
++    reloadOverview();
++  };
++
++  const audiences = overview?.audiences || [];
++  const shown = overview?.channels.find((p) => p.id === channel);
++  const secondTimezone =
++    advice && advice.audience !== advice.timezone
++      ? advice.audience
++      : audiences.find((p) => p !== advice?.timezone);
++
++  return (
++    <div className="flex flex-col gap-[18px] whitespace-normal text-textColor">
++      <div className="flex flex-wrap items-center gap-[8px]">
++        <select
++          ref={first}
++          aria-label={t('timing_channel', 'Channel')}
++          value={channel}
++          onChange={(e) => setChannel(e.target.value)}
++          className={clsx(select, 'capitalize')}
++        >
++          {props.channels.map((p) => (
++            <option key={p.id} value={p.id}>
++              {p.network} · {p.name}
++            </option>
++          ))}
++        </select>
++        <select
++          aria-label={t('timing_format', 'Content type')}
++          value={format || ''}
++          onChange={(e) => setFormat((e.target.value as TimingFormat) || null)}
++          className={select}
++        >
++          <option value="">{t('timing_format_all', 'All types')}</option>
++          {(Object.keys(text.formats) as TimingFormat[]).map((p) => (
++            <option key={p} value={p}>
++              {text.formats[p]}
++            </option>
++          ))}
++        </select>
++        {audiences.length > 1 && (
++          <select
++            aria-label={t('timing_audience', 'Target audience')}
++            value={audience || audiences[0]}
++            onChange={(e) => setAudience(e.target.value)}
++            className={select}
++          >
++            {audiences.map((p) => (
++              <option key={p} value={p}>
++                {t('timing_audience_of', 'Audience:')} {text.city(p)}
++              </option>
++            ))}
++          </select>
++        )}
++      </div>
++
++      {!advice ? (
++        <div className="min-h-[260px] flex items-center justify-center text-textItemBlur">
++          {advice === null
++            ? t('timing_unavailable', 'Best times unavailable for now')
++            : '…'}
++        </div>
++      ) : (
++        <>
++          <div className="flex flex-wrap items-center gap-[10px] text-[13px]">
++            <StatusMark status={advice.current.status} />
++            <span className="font-[600]">
++              {t('timing_now', 'Now')}: {text.statuses[advice.current.status]}{' '}
++              {advice.current.score}/100
++            </span>
++            <SourceBadge
++              source={advice.confidence.source}
++              n={advice.confidence.n}
++            />
++            {advice.averageEngagement !== null && (
++              <span className="text-textItemBlur">
++                {t('timing_engagement', 'average engagement')}:{' '}
++                {text.percent(advice.averageEngagement)}
++              </span>
++            )}
++          </div>
++          <div className="text-[12px] text-textItemBlur">
++            {advice.confidence.source === 'heuristic'
++              ? t(
++                  'timing_explain_heuristic',
++                  'Fewer than 5 usable posts: these scores are general benchmarks, not measurements of this account.'
++                )
++              : advice.confidence.source === 'mixed'
++              ? t(
++                  'timing_explain_mixed',
++                  'Posts of this account, completed with general benchmarks until there are {{count}} of them.',
++                  { count: advice.confidence.postsForReal }
++                )
++              : t(
++                  'timing_explain_real',
++                  'Computed only from the posts of this account, recent ones count more.'
++                )}
++            {format && advice.confidence.basis === 'channel' && (
++              <>
++                {' '}
++                {t(
++                  'timing_explain_format',
++                  'Too few posts of this type: all types are used.'
++                )}{' '}
++                (n = {advice.confidence.formatPosts})
++              </>
++            )}
++            {advice.audience !== advice.timezone &&
++              advice.confidence.source !== 'heuristic' && (
++                <>
++                  {' '}
++                  {t(
++                    'timing_explain_audience',
++                    'The networks do not split results by country: the target audience only shifts the benchmarks.'
++                  )}
++                </>
++              )}
++          </div>
++
++          <Heatmap
++            key={channel}
++            advice={advice}
++            secondTimezone={secondTimezone}
++            onUse={props.onUse}
++          />
++
++          <div>
++            <div className="text-[14px] font-[600] mb-[8px]">
++              {t('timing_upcoming', 'Best slots of the next 7 days')}
++            </div>
++            <ul className="flex flex-col gap-[6px] text-[13px]">
++              {advice.upcoming.map((p) => (
++                <li key={p.start} className="flex items-center gap-[10px]">
++                  <StatusMark status={p.status} />
++                  <span className="flex-1">
++                    {text.date(p.start)}
++                    {secondTimezone && (
++                      <span className="text-textItemBlur">
++                        {' '}
++                        · {text.city(secondTimezone)}{' '}
++                        {text.time(p.start, secondTimezone)}
++                      </span>
++                    )}
++                  </span>
++                  <span className="tabular-nums">{p.score}/100</span>
++                  <UseButton onClick={() => props.onUse(p.start)} />
++                </li>
++              ))}
++            </ul>
++          </div>
++        </>
++      )}
++
++      <div className="border-t border-newBorder pt-[14px] flex flex-wrap items-center gap-[10px] text-[13px] text-textItemBlur">
++        <span className="flex-1 min-w-[200px]" role="status">
++          {syncing
++            ? t('timing_syncing', 'Syncing…')
++            : shown?.syncedAt
++            ? `${t('timing_synced', 'Synced')} ${text.ago(shown.syncedAt)}`
++            : t('timing_never_synced', 'Never synced')}
++          {wait > 0 &&
++            ` · ${t('timing_refresh_wait', 'next refresh possible in')} ${Math.ceil(
++              wait / 60
++            )} min`}
++        </span>
++        <button
++          type="button"
++          disabled={syncing}
++          onClick={refresh}
++          className={clsx(
++            'h-[32px] px-[12px] rounded-[8px] text-[13px] font-[600] bg-btnSimple text-btnText disabled:opacity-50 cursor-pointer disabled:cursor-default',
++            focusRing
++          )}
++        >
++          {t('timing_refresh', 'Refresh')}
++        </button>
++      </div>
++
++      {(!!overview?.error ||
++        overview?.channels.some((p) => p.state !== 'ok' || p.message)) && (
++        <ul className="flex flex-col gap-[4px] text-[12px] text-textItemBlur">
++          {overview.error && <li>{overview.error}</li>}
++          {overview.channels
++            .filter((p) => p.state !== 'ok' || p.message)
++            .map((p) => (
++              <li key={p.id}>
++                <span className="capitalize text-textColor">{p.network}</span>:{' '}
++                {p.state === 'ok' ? p.message : text.states[p.state]}
++                {p.state !== 'ok' && p.message && ` (${p.message})`}
++              </li>
++            ))}
++        </ul>
++      )}
++    </div>
++  );
++};
+diff --git a/libraries/react-shared-libraries/src/translation/locales/en/translation.json b/libraries/react-shared-libraries/src/translation/locales/en/translation.json
+index bb2d596..b11c808 100644
+--- a/libraries/react-shared-libraries/src/translation/locales/en/translation.json
++++ b/libraries/react-shared-libraries/src/translation/locales/en/translation.json
+@@ -1195,5 +1195,59 @@
+   "save_and_close": "Save & close",
+   "retry_save_and_close": "Try again & close",
+   "discard_and_close": "Discard & close",
+-  "saving_then_closing": "Saving, closing in a moment…"
++  "saving_then_closing": "Saving, closing in a moment…",
++  "timing_optimal": "Optimal",
++  "timing_fair": "Fair",
++  "timing_quiet": "Quiet",
++  "timing_source_real": "Real account data",
++  "timing_source_mixed": "Mixed",
++  "timing_source_heuristic": "Initial heuristic",
++  "timing_format_image": "Single image",
++  "timing_format_carousel": "Series / carousel",
++  "timing_format_video": "Short video",
++  "timing_format_pin": "Pin",
++  "timing_state_ok": "Synced",
++  "timing_state_pending": "First sync pending",
++  "timing_state_unsupported": "Network not analysed",
++  "timing_state_disabled": "Channel disabled",
++  "timing_state_reconnect": "Reconnect this channel",
++  "timing_state_scope": "Statistics permission missing",
++  "timing_state_rate_limited": "Rate limit, retried later",
++  "timing_state_error": "Last sync failed",
++  "timing_day_short": "d",
++  "timing_source_heuristic_help": "Not enough posts of this account yet: general benchmarks, not measurements",
++  "timing_title": "Best times to post",
++  "timing_channel": "Channel",
++  "timing_unavailable": "Best times unavailable for now",
++  "timing_replace": "Replace {{from}} with {{to}}?",
++  "timing_next": "Next good slot",
++  "timing_in": "in",
++  "timing_replace_confirm": "Replace",
++  "timing_replace_keep": "Keep my date",
++  "timing_undo": "Undo",
++  "timing_use": "Use this slot",
++  "timing_details": "Details",
++  "timing_posts": "posts",
++  "timing_no_post": "no post in this slot yet",
++  "timing_engagement": "average engagement",
++  "timing_heatmap": "Score of every hour of the week, arrow keys to move",
++  "timing_legend_low": "0 quietest",
++  "timing_legend_high": "100 best hour of the week",
++  "timing_hours_in": "Hours of",
++  "timing_format": "Content type",
++  "timing_format_all": "All types",
++  "timing_audience": "Target audience",
++  "timing_audience_of": "Audience:",
++  "timing_now": "Now",
++  "timing_explain_heuristic": "Fewer than 5 usable posts: these scores are general benchmarks, not measurements of this account.",
++  "timing_explain_mixed": "Posts of this account, completed with general benchmarks until there are {{count}} of them.",
++  "timing_explain_real": "Computed only from the posts of this account, recent ones count more.",
++  "timing_explain_format": "Too few posts of this type: all types are used.",
++  "timing_explain_audience": "The networks do not split results by country: the target audience only shifts the benchmarks.",
++  "timing_upcoming": "Best slots of the next 7 days",
++  "timing_syncing": "Syncing…",
++  "timing_synced": "Synced",
++  "timing_never_synced": "Never synced",
++  "timing_refresh_wait": "next refresh possible in",
++  "timing_refresh": "Refresh"
+ }
+diff --git a/libraries/react-shared-libraries/src/translation/locales/fr/translation.json b/libraries/react-shared-libraries/src/translation/locales/fr/translation.json
+index 0ab1525..35a5f95 100644
+--- a/libraries/react-shared-libraries/src/translation/locales/fr/translation.json
++++ b/libraries/react-shared-libraries/src/translation/locales/fr/translation.json
+@@ -1193,5 +1193,59 @@
+   "save_and_close": "Enregistrer et fermer",
+   "retry_save_and_close": "Réessayer et fermer",
+   "discard_and_close": "Abandonner et fermer",
+-  "saving_then_closing": "Enregistrement, fermeture dans un instant…"
++  "saving_then_closing": "Enregistrement, fermeture dans un instant…",
++  "timing_optimal": "Optimal",
++  "timing_fair": "Correct",
++  "timing_quiet": "Calme",
++  "timing_source_real": "Données compte réelles",
++  "timing_source_mixed": "Mixte",
++  "timing_source_heuristic": "Heuristique initiale",
++  "timing_format_image": "Image unique",
++  "timing_format_carousel": "Série / carrousel",
++  "timing_format_video": "Vidéo courte / reel",
++  "timing_format_pin": "Épingle",
++  "timing_state_ok": "Synchronisé",
++  "timing_state_pending": "Première synchro en attente",
++  "timing_state_unsupported": "Réseau non analysé",
++  "timing_state_disabled": "Compte désactivé",
++  "timing_state_reconnect": "Compte à reconnecter",
++  "timing_state_scope": "Autorisation statistiques manquante",
++  "timing_state_rate_limited": "Limite de débit, nouvel essai plus tard",
++  "timing_state_error": "Dernière synchro en échec",
++  "timing_day_short": "j",
++  "timing_source_heuristic_help": "Pas encore assez de publications sur ce compte : repères généraux, pas des mesures",
++  "timing_title": "Meilleurs horaires",
++  "timing_channel": "Compte",
++  "timing_unavailable": "Meilleurs horaires indisponibles pour le moment",
++  "timing_replace": "Remplacer {{from}} par {{to}} ?",
++  "timing_next": "Prochain créneau",
++  "timing_in": "dans",
++  "timing_replace_confirm": "Remplacer",
++  "timing_replace_keep": "Garder ma date",
++  "timing_undo": "Annuler",
++  "timing_use": "Utiliser ce créneau",
++  "timing_details": "Détails",
++  "timing_posts": "publications",
++  "timing_no_post": "aucune publication dans ce créneau",
++  "timing_engagement": "engagement moyen",
++  "timing_heatmap": "Score de chaque heure de la semaine, flèches pour se déplacer",
++  "timing_legend_low": "0 le plus calme",
++  "timing_legend_high": "100 la meilleure heure de la semaine",
++  "timing_hours_in": "Heures de",
++  "timing_format": "Type de contenu",
++  "timing_format_all": "Tous les types",
++  "timing_audience": "Public visé",
++  "timing_audience_of": "Public :",
++  "timing_now": "Maintenant",
++  "timing_explain_heuristic": "Moins de 5 publications exploitables : ces scores sont des repères généraux, pas des mesures de ce compte.",
++  "timing_explain_mixed": "Publications de ce compte, complétées par des repères généraux tant qu’il y en a moins de {{count}}.",
++  "timing_explain_real": "Calculé uniquement sur les publications de ce compte, les récentes comptent davantage.",
++  "timing_explain_format": "Trop peu de publications de ce type : tous les types sont pris en compte.",
++  "timing_explain_audience": "Les réseaux ne séparent pas les résultats par pays : le public visé ne décale que les repères généraux.",
++  "timing_upcoming": "Meilleurs créneaux des 7 prochains jours",
++  "timing_syncing": "Synchro en cours…",
++  "timing_synced": "Synchro",
++  "timing_never_synced": "Jamais synchronisé",
++  "timing_refresh_wait": "prochaine actualisation possible dans",
++  "timing_refresh": "Actualiser"
+ }
