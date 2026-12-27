@@ -80,7 +80,7 @@ part 2 :
       3. **No Warranty / Right to Restrict & Future Update Notice:** Clarify that the app is provided internally `"as is"`, access may be revoked at any time, and if public access were ever introduced in the future, updated Terms and Privacy Policy would be published prior to onboarding any external user.
 
 - [ ] **1.3 Privacy Policy Page (`/privacy-policy`) — Minimal Necessary Data, RGPD & Platform App-Review Clauses**
-  - *Remaining:* Pages written; a public contact e-mail address and confirmation of the hosting details are still needed.
+  - *Remaining (owner input):* Pages written and live. Still needed: a public contact e-mail address (`directContactEmail` is empty, so no address is shown); confirmation that Postiz runs on a computer in France, and whether any backup leaves the EU (the page does not mention backups yet).
   - **Preserve All Existing GDPR Clauses:**
     - Controller: Adam Jouanen (EU Regulation 2016/679 RGPD & *Loi Informatique et Libertés*).
     - **Website Data & Subprocessors:** Contact form fields (name, email, subject, message, optional project/photo/print selection) sent via **FormSubmit** (Devro LABS) with **Cloudflare Turnstile** anti-spam when active; technical connection logs processed by **Cloudflare**; zero advertising/analytics cookies or tracking pixels (strictly language preference, brief local technical indicators, and necessary image-protection technical cookie).
@@ -103,7 +103,7 @@ part 2 :
   - Note clearly whether Meta App Dashboard uses the **Data Deletion Instructions URL** (`/data-deletion`) or requires a signed JSON **Data Deletion Callback URL** (instructions URL suffices when users do not log into a public database via Facebook Login; flag the callback endpoint only if third-party public login is ever added).
 
 - [ ] **1.5 Platform-Specific & French Statutory Compliance Checklist**
-  - *Remaining:* Clauses written; legal form, SIRET and VAT mention are still to be filled in (`site-config.json` or the Admin Panel).
+  - *Remaining (owner input):* Clauses written and live. Legal form, SIRET and VAT mention are still empty in `site-config.json` (`legal.meta.publisher`); the status line stays hidden until legal form and SIRET are both filled in.
   - **YouTube / Google API Services (Required Verbatim Attestation):**
     - Explicitly cite adherence to the **YouTube Terms of Service**, **Google Privacy Policy**, and the **Google API Services User Data Policy, including the Limited Use requirements** (exact phrase expected by Google OAuth verification).
     - Include a clear Google security-settings revocation pointer for connected Google/YouTube permissions.
@@ -128,7 +128,8 @@ part 2 :
     - Store legal metadata (`lastUpdated`, `directContactEmail`, `hostingLocation`, `multipostBackendInfo`, `authorizedPlatforms`, and localized sections `fr`/`en`/`zh`/`he`) inside `site-config.json` so edits propagate across `/cgu`, `/terms-of-service`, `/privacy-policy`, and `/data-deletion` simultaneously via the dev-only Admin Panel (zero duplication drift).
 
 - [ ] **1.7 App-Review Readiness & Technical Verification**
-  - *Remaining:* Checked on the production build (branch `legal-pages` of Portfolio); app names in the OAuth consoles and the live site are still to be checked.
+  - *Checked on the live site (2026-12-27):* every legal page in fr / en / zh / he answers `200` as full HTML without JavaScript, with the app name and platform clauses; `X-Robots-Tag` and `TDM-Reservation` active; Hebrew right-to-left; single-row footer at `390x844`.
+  - *Remaining:* (1) the live contact form still ships `REPLACE_WITH_FORMSUBMIT_ALIAS`, so its messages cannot be delivered: set `PUBLIC_FORMSUBMIT_ALIAS`, or the Turnstile relay (`CLOUDFLARE.md` section 4), and redeploy; (2) compare the app names in the OAuth consoles with "multipost": the homepage does not contain that name, `/cgu` does.
   - Verify with raw non-JS HTTP requests (`curl`) that `/terms-of-service`, `/privacy-policy`, `/data-deletion`, `/cgu`, and `/en/...` return `200 OK` full static HTML text containing the exact app name (*"multipost"* and all variants), `"Adam Jouanen"`, direct contact channel, and platform-specific disclosures.
   - Verify **exact naming consistency** between every OAuth developer console (Pinterest, Meta, Google, TikTok, Reddit), the homepage title/footer, and the legal pages.
   - Confirm `X-Robots-Tag: noai, noimageai` and `TDM-Reservation: 1` remain active without blocking legitimate app-review bots, verify all official external policy URLs return valid HTTP status codes before publishing, verify Hebrew RTL rendering (`dir="rtl"`), verify single-row mobile footer alignment at `390x844`, and confirm clean `npm run build` output.
