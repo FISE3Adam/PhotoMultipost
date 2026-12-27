@@ -5,3 +5,5 @@
 .cache/
 backups/
 node_modules/
+# édition précédente de la référence communautaire (scripts/benchmark.mjs)
+*.previous.json

@@ -35,7 +35,7 @@ services:
     profiles: [timing]
     # Après une modification de ./timing-advisor : incrémenter le suffixe du tag.
     build: ./timing-advisor
-    image: timing-advisor-local:1.0.0-1
+    image: timing-advisor-local:1.1.0-1
     pull_policy: missing
     container_name: timing-advisor
     mem_limit: ${TIMING_MEM_LIMIT:-160m}
@@ -53,10 +53,13 @@ services:
       TIMING_POSTIZ_URL: http://postiz:5000/api
       TIMING_DEFAULT_TZ: ${TIMING_DEFAULT_TZ:-Europe/Paris}
       TIMING_TARGET_TZS: ${TIMING_TARGET_TZS:-}
+      TIMING_PRIOR_POSTS: ${TIMING_PRIOR_POSTS:-15}
       TIMING_SYNC_INTERVAL_MIN: ${TIMING_SYNC_INTERVAL_MIN:-360}
       TIMING_REFRESH_COOLDOWN_MIN: ${TIMING_REFRESH_COOLDOWN_MIN:-15}
     volumes:
       - timing-data:/data
+      # référence communautaire : relue dès que le fichier change, sans reconstruire
+      - ./timing-advisor/data/benchmarks:/app/data/benchmarks:ro
     ports:
       - "127.0.0.1:${TIMING_PORT:-4010}:4010"
     networks:

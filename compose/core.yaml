@@ -11,9 +11,9 @@ services:
     # Image officielle épinglée + correctifs de ./postiz (voir postiz/Dockerfile).
     # Construite au premier lancement seulement ; .env et ce fichier ne la
     # reconstruisent pas. Après une modification de ./postiz : incrémenter le
-    # suffixe du tag (…-3), le lancement suivant la reconstruira.
+    # suffixe du tag (…-4), le lancement suivant la reconstruira.
     build: ./postiz
-    image: postiz-local:v2.30.0-2
+    image: postiz-local:v2.30.0-3
     pull_policy: missing
     mem_limit: ${POSTIZ_MEM_LIMIT:-2g}
     cpus: ${POSTIZ_CPUS:-0} # 0 : sans limite

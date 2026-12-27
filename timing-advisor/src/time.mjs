@@ -37,6 +37,15 @@ export const localParts = (timestamp, tz) => {
   };
 };
 
+const dates = new Map();
+// date locale, « 2027-01-01 »
+export const localDate = (timestamp, tz) => {
+  if (!dates.has(tz)) {
+    dates.set(tz, new Intl.DateTimeFormat('en-CA', { timeZone: tz, dateStyle: 'short' }));
+  }
+  return dates.get(tz).format(timestamp);
+};
+
 // Début de l'heure locale en cours. Passe par les minutes locales : certains
 // fuseaux sont décalés d'une demi-heure.
 export const startOfHour = (timestamp, tz) => {

@@ -26,7 +26,8 @@ export const history = (count, isGood, { until = NOW - 3 * DAY, format } = {}) =
 
 export const config = {
   defaultTz: 'Europe/Paris',
-  targetTzs: ['America/New_York'],
+  targets: [{ tz: 'America/New_York', weight: 0 }],
+  priorPosts: 15,
   syncIntervalMs: 6 * 3_600_000,
   refreshCooldownMs: 15 * 60_000,
 };

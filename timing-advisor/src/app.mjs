@@ -33,7 +33,9 @@ export const createApp = ({ advice, sync }) =>
       if (route === 'GET /status') {
         return send(200, advice.status());
       }
-      if (route === 'GET /advice') {
+      // « /advice » jusqu'à la version 1.0 : le nom a changé avec la réponse, pour
+      // qu'un onglet resté ouvert pendant la mise à jour lise « indisponible »
+      if (route === 'GET /week') {
         const channelId = url.searchParams.get('channel');
         const format = url.searchParams.get('format') || null;
         const { audiences } = advice.status();

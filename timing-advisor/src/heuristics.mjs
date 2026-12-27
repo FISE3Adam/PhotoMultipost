@@ -1,6 +1,6 @@
-// Repères généraux, utilisés tant que l'historique d'un compte est trop court.
-// Ce ne sont PAS des mesures du compte : l'API et l'interface les annoncent
-// toujours comme « Heuristique initiale ».
+// Repères généraux, pour les réseaux sans référence communautaire chiffrée (tous
+// sauf Instagram, voir benchmark.mjs). Ce ne sont PAS des mesures : l'API et
+// l'interface les annoncent toujours comme « Repères généraux ».
 //
 // Fenêtres (heure locale du public) tirées des études publiques de 2026 :
 //   - Iconosquare : Instagram et TikTok sam. 19-22 h, Facebook dim. 19-22 h,
@@ -10,7 +10,7 @@
 //     https://sproutsocial.com/insights/best-times-to-post-on-social-media/
 // Les études se contredisent en partie et ne couvrent pas Reddit : les écarts
 // restent volontairement modestes.
-import { localParts } from './time.mjs';
+import { normalize } from './benchmark.mjs';
 
 // courbe d'une journée ordinaire : creux la nuit, midi, puis soirée
 const DAY = [
@@ -34,19 +34,10 @@ const value = (network, day, hour) =>
     .filter(([days, from, to]) => days.includes(day) && hour >= from && hour < to)
     .reduce((sum, [, , , bonus]) => sum + bonus, DAY[hour]);
 
-// Les 168 créneaux de la semaine dans le fuseau d'affichage, pour un public qui
-// vit dans `audienceTz`. `now` fixe le décalage entre les deux fuseaux.
-export const heuristicMatrix = (network, tz, audienceTz, now) => {
-  const matrix = new Array(168);
-  for (let i = 0; i < 168; i++) {
-    const at = now + i * 3_600_000;
-    const shown = localParts(at, tz);
-    const theirs = localParts(at, audienceTz);
-    matrix[shown.day * 24 + shown.hour] = value(network, theirs.day, theirs.hour);
-  }
-  // l'heure sautée au passage à l'heure d'été
-  for (let i = 0; i < 168; i++) {
-    matrix[i] ??= matrix[(i + 167) % 168];
-  }
-  return matrix;
-};
+// 7 jours (lundi d'abord) x 24 heures, à l'heure locale du public, de 0 à 100
+export const heuristicWeek = (network) =>
+  normalize(
+    Array.from({ length: 7 }, (_, day) =>
+      Array.from({ length: 24 }, (_, hour) => value(network, day, hour))
+    )
+  );

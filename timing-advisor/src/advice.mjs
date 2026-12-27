@@ -1,12 +1,13 @@
 // Réponses de l'API, calculées à la demande depuis l'historique local (quelques
 // millisecondes) : le score suit l'heure sans aucun appel aux réseaux.
+import { calendarOf } from './calendar.mjs';
+import { heuristicWeek } from './heuristics.mjs';
 import {
   MIN_POSTS,
-  REAL_POSTS,
+  buildWeek,
   currentSlot,
   engagementRate,
   nextOptimal,
-  nextStarts,
   upcoming,
   usablePosts,
   weekMatrix,
@@ -45,14 +46,40 @@ const channelInfo = (p) => ({
   retryAt: p.retry_at ? new Date(p.retry_at).toISOString() : null,
 });
 
-export const createAdvice = ({ store, sync, config }) => ({
+// « mix » : tous les publics à la fois, selon leur poids
+const audiencesOf = ({ defaultTz, targets }) => {
+  const main = { tz: defaultTz, weight: 1 };
+  const weighted = targets.filter((p) => p.weight > 0);
+  return new Map([
+    ...(weighted.length ? [['mix', [main, ...weighted]]] : []),
+    ...[main, ...targets].map(({ tz }) => [tz, [{ tz, weight: 1 }]]),
+  ]);
+};
+
+// D'où vient la référence : ce que l'interface doit toujours pouvoir citer.
+const referenceInfo = (benchmark, format) =>
+  benchmark
+    ? {
+        kind: 'community',
+        label: benchmark.label,
+        revised: benchmark.revised,
+        period: benchmark.period,
+        scope: benchmark.scope,
+        byFormat: !!benchmark.matrices[format],
+        sources: benchmark.sources.map(({ name, url, published, period, sample }) => ({
+          name, url, published, period, sample,
+        })),
+      }
+    : { kind: 'heuristic', label: 'Repères généraux', revised: null, period: null, scope: null, byFormat: false, sources: [] };
+
+export const createAdvice = ({ store, sync, benchmarks, config }) => ({
   status: () => {
     const last = Number(store.getMeta('synced_at')) || null;
     return {
       enabled: true,
       now: new Date().toISOString(),
       timezone: config.defaultTz,
-      audiences: [config.defaultTz, ...config.targetTzs],
+      audiences: [...audiencesOf(config).keys()],
       syncing: sync.isRunning(),
       syncedAt: last ? new Date(last).toISOString() : null,
       refreshInSeconds: Math.ceil(sync.cooldown() / 1000),
@@ -76,15 +103,19 @@ export const createAdvice = ({ store, sync, config }) => ({
     const byFormat = !!format && ofFormat.length >= MIN_POSTS;
     const posts = byFormat ? ofFormat : all;
 
-    const { slots, n, source, heuristicShare } = weekMatrix({
+    const benchmark = benchmarks.get(channel.network);
+    const zones = audiencesOf(config).get(audience);
+    const { hours, n, weight, level } = buildWeek({
       posts,
-      network: channel.network,
+      week: benchmark
+        ? benchmark.matrices[format] || benchmark.matrices.all
+        : heuristicWeek(channel.network),
       tz,
-      audienceTz: audience,
+      audience: zones,
       activity: activityMatrix(channel.activity, tz),
+      priorPosts: config.priorPosts,
       now,
     });
-    const starts = nextStarts(tz, now);
     const rates = posts.map(engagementRate).filter((p) => p !== null);
 
     return {
@@ -92,28 +123,31 @@ export const createAdvice = ({ store, sync, config }) => ({
       timezone: tz,
       audience,
       format: format || null,
-      confidence: {
-        source,
-        n,
-        // les publications du type demandé, même quand elles ne suffisent pas
-        formatPosts: format ? ofFormat.length : null,
-        basis: byFormat ? 'format' : 'channel',
-        heuristicShare,
-        followersActivity: !!channel.activity,
-        postsForReal: REAL_POSTS,
+      priorPosts: config.priorPosts,
+      layers: {
+        reference: referenceInfo(benchmark, format),
+        account: {
+          n,
+          // les mêmes publications, les anciennes comptant moins
+          weight,
+          // les publications du type demandé, même quand elles ne suffisent pas
+          formatPosts: format ? ofFormat.length : null,
+          basis: byFormat ? 'format' : 'channel',
+          level,
+          followersActivity: !!channel.activity,
+          syncedAt: channelInfo(channel).syncedAt,
+        },
+        calendar: {
+          zones: zones.map((p) => ({ ...p, calendar: calendarOf(p.tz) })),
+        },
       },
       averageEngagement: rates.length
         ? Math.round((rates.reduce((a, b) => a + b, 0) / rates.length) * 1e4) / 1e4
         : null,
-      current: currentSlot(slots, tz, now),
-      recommended: nextOptimal(slots, tz, now),
-      upcoming: upcoming(slots, tz, now),
-      // 7 jours (lundi d'abord) x 24 heures
-      matrix: Array.from({ length: 7 }, (_, day) =>
-        slots
-          .slice(day * 24, day * 24 + 24)
-          .map((p, hour) => ({ ...p, start: starts[day * 24 + hour] }))
-      ),
+      current: currentSlot(hours),
+      recommended: nextOptimal(hours),
+      upcoming: upcoming(hours),
+      matrix: weekMatrix(hours),
     };
   },
 });

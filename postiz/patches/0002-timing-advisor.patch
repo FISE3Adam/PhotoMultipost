@@ -83,7 +83,7 @@ index fc3e6c8..997a5b0 100644
          className="w-[24px] h-[24px] flex justify-center items-center cursor-pointer text-[#A3A3A3]"
 diff --git a/apps/frontend/src/components/new-launch/timing.advisor.tsx b/apps/frontend/src/components/new-launch/timing.advisor.tsx
 new file mode 100644
-index 0000000..07222ae
+index 0000000..806f04b
 --- /dev/null
 +++ b/apps/frontend/src/components/new-launch/timing.advisor.tsx
 @@ -0,0 +1,261 @@
@@ -98,7 +98,7 @@ index 0000000..07222ae
 +import { newDayjs } from '@gitroom/frontend/components/layout/set.timezone';
 +import { TimingDetails } from '@gitroom/frontend/components/new-launch/timing.details';
 +import {
-+  SourceBadge,
++  ConfidenceBadge,
 +  StatusMark,
 +} from '@gitroom/frontend/components/new-launch/timing.badges';
 +import {
@@ -109,7 +109,7 @@ index 0000000..07222ae
 +} from '@gitroom/frontend/components/new-launch/timing.data';
 +
 +const button =
-+  'shrink-0 h-[32px] px-[12px] rounded-[8px] text-[13px] font-[600] outline-none focus-visible:ring-2 focus-visible:ring-[#FC69FF] cursor-pointer';
++  'shrink-0 h-[32px] mobile:h-[44px] px-[12px] rounded-[8px] text-[13px] font-[600] outline-none focus-visible:ring-2 focus-visible:ring-[#FC69FF] cursor-pointer';
 +
 +// The strip of the composer: how good the current hour is for the channel in
 +// view, the next good one, and a button to use it
@@ -238,7 +238,7 @@ index 0000000..07222ae
 +          aria-label={t('timing_channel', 'Channel')}
 +          value={channel.id}
 +          onChange={(e) => setChosen(e.target.value)}
-+          className="h-[32px] max-w-[180px] rounded-[8px] px-[8px] bg-btnSimple text-btnText outline-none focus-visible:ring-2 focus-visible:ring-[#FC69FF] capitalize"
++          className="h-[32px] mobile:h-[44px] max-w-[180px] rounded-[8px] px-[8px] bg-btnSimple text-btnText outline-none focus-visible:ring-2 focus-visible:ring-[#FC69FF] capitalize"
 +        >
 +          {channels.map((p) => (
 +            <option key={p.id} value={p.id}>
@@ -263,9 +263,9 @@ index 0000000..07222ae
 +            <span className="font-[600]">{text.statuses[now.status]}</span>
 +            <span className="tabular-nums">{now.score}/100</span>
 +          </span>
-+          <SourceBadge
-+            source={advice.confidence.source}
-+            n={advice.confidence.n}
++          <ConfidenceBadge
++            level={now.confidence}
++            n={now.n}
 +          />
 +          <span className="flex-1 min-w-[180px] text-textItemBlur">
 +            {asking ? (
@@ -350,16 +350,15 @@ index 0000000..07222ae
 +};
 diff --git a/apps/frontend/src/components/new-launch/timing.badges.tsx b/apps/frontend/src/components/new-launch/timing.badges.tsx
 new file mode 100644
-index 0000000..91e3e86
+index 0000000..4a206ea
 --- /dev/null
 +++ b/apps/frontend/src/components/new-launch/timing.badges.tsx
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,71 @@
 +'use client';
 +
 +import React, { FC } from 'react';
-+import clsx from 'clsx';
 +import {
-+  TimingSource,
++  TimingConfidence,
 +  TimingStatus,
 +  useTimingText,
 +} from '@gitroom/frontend/components/new-launch/timing.data';
@@ -387,36 +386,51 @@ index 0000000..91e3e86
 +  </svg>
 +);
 +
-+export const SourceBadge: FC<{ source: TimingSource; n: number }> = ({
-+  source,
++const LEVELS: TimingConfidence[] = ['low', 'medium', 'high'];
++
++// one to three bars: readable without the color, and without the words
++const Bars: FC<{ level: TimingConfidence }> = ({ level }) => (
++  <svg width="13" height="11" viewBox="0 0 13 11" aria-hidden="true" className="shrink-0">
++    {LEVELS.map((name, index) => (
++      <rect
++        key={name}
++        x={index * 5}
++        y={7 - index * 3.5}
++        width="3"
++        height={4 + index * 3.5}
++        rx="1"
++        fill="currentColor"
++        opacity={index <= LEVELS.indexOf(level) ? 1 : 0.25}
++      />
++    ))}
++  </svg>
++);
++
++// how much the account itself says about an hour
++export const ConfidenceBadge: FC<{ level: TimingConfidence; n: number }> = ({
++  level,
 +  n,
 +}) => {
-+  const { t, sources } = useTimingText();
++  const { t, confidences } = useTimingText();
 +  return (
 +    <span
-+      className={clsx(
-+        'shrink-0 rounded-[6px] px-[8px] py-[3px] text-[12px] border border-newBorder',
-+        source === 'heuristic' ? 'border-dashed text-textItemBlur' : 'text-textColor'
++      className="shrink-0 inline-flex items-center gap-[6px] rounded-[6px] px-[8px] py-[3px] text-[12px] border border-newBorder text-textColor"
++      title={t(
++        'timing_confidence_help',
++        'From the number of posts of this account around this hour, and how much their results vary'
 +      )}
-+      title={
-+        source === 'heuristic'
-+          ? t(
-+              'timing_source_heuristic_help',
-+              'Not enough posts of this account yet: general benchmarks, not measurements'
-+            )
-+          : undefined
-+      }
 +    >
-+      {sources[source]} · n = {n}
++      <Bars level={level} />
++      {confidences[level]} · n = {n}
 +    </span>
 +  );
 +};
 diff --git a/apps/frontend/src/components/new-launch/timing.data.ts b/apps/frontend/src/components/new-launch/timing.data.ts
 new file mode 100644
-index 0000000..a9fc40b
+index 0000000..669a0cb
 --- /dev/null
 +++ b/apps/frontend/src/components/new-launch/timing.data.ts
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,296 @@
 +'use client';
 +
 +import useSWR from 'swr';
@@ -430,7 +444,9 @@ index 0000000..a9fc40b
 +// the composer works the same without it.
 +
 +export type TimingStatus = 'optimal' | 'fair' | 'quiet';
-+export type TimingSource = 'real' | 'mixed' | 'heuristic';
++export type TimingConfidence = 'low' | 'medium' | 'high';
++// the layers of the heatmap: the blend, then each of its two parts alone
++export type TimingView = 'score' | 'account' | 'community';
 +export type TimingFormat = 'image' | 'carousel' | 'video' | 'pin';
 +
 +export interface TimingChannel {
@@ -451,32 +467,62 @@ index 0000000..a9fc40b
 +  syncedAt: string | null;
 +}
 +
-+export interface TimingSlot {
-+  start: string;
-+  end: string;
-+  score: number;
-+  status: TimingStatus;
-+  n: number;
-+}
-+
++// score = (prior x (community + calendar) + weight x account) / (prior + weight)
 +export interface TimingCell {
 +  start: string | null;
 +  score: number;
 +  status: TimingStatus;
++  // the reference at this hour, and what a public holiday adds to it
++  community: number;
++  calendar: number;
++  event: 'holiday' | 'season' | null;
++  // the account's own results: null when it has none around this hour
++  account: number | null;
++  weight: number;
++  margin: number | null;
++  confidence: TimingConfidence;
 +  n: number;
 +  engagement: number | null;
++}
++
++export interface TimingSlot extends TimingCell {
++  start: string;
++  end: string;
++}
++
++export interface TimingReference {
++  // "heuristic": no published study for this network, general guidelines
++  kind: 'community' | 'heuristic';
++  revised: string | null;
++  period: string | null;
++  scope: string | null;
++  sources: {
++    name: string;
++    url: string | null;
++    published: string | null;
++    period: string | null;
++    sample: string | null;
++  }[];
 +}
 +
 +export interface TimingAdvice {
 +  channel: TimingChannel;
 +  timezone: string;
 +  audience: string;
-+  confidence: {
-+    source: TimingSource;
-+    n: number;
-+    formatPosts: number | null;
-+    basis: 'format' | 'channel';
-+    postsForReal: number;
++  priorPosts: number;
++  layers: {
++    reference: TimingReference;
++    account: {
++      n: number;
++      weight: number;
++      formatPosts: number | null;
++      basis: 'format' | 'channel';
++      followersActivity: boolean;
++      syncedAt: string | null;
++    };
++    calendar: {
++      zones: { tz: string; weight: number; calendar: string | null }[];
++    };
 +  };
 +  averageEngagement: number | null;
 +  current: TimingSlot & { until: string };
@@ -525,7 +571,7 @@ index 0000000..a9fc40b
 +    ...(audience ? { audience } : {}),
 +  });
 +  return useSWR<TimingAdvice | null>(
-+    channel ? `/timing/advice?${query}` : null,
++    channel ? `/timing/week?${query}` : null,
 +    load,
 +    { ...options, refreshInterval: 60000 }
 +  );
@@ -549,6 +595,17 @@ index 0000000..a9fc40b
 +
 +const language = () => (i18next.resolvedLanguage || 'en').replace('_', '-');
 +
++const city = (timezone: string) =>
++  (timezone.split('/').pop() || timezone).replace(/_/g, ' ');
++
++// what a clock of that timezone shows, comparable with another one
++const wallTime = (iso: string, timezone: string) =>
++  Date.parse(
++    `${new Date(iso)
++      .toLocaleString('sv-SE', { timeZone: timezone })
++      .replace(' ', 'T')}Z`
++  );
++
 +export const useTimingText = () => {
 +  const t = useT();
 +
@@ -557,10 +614,14 @@ index 0000000..a9fc40b
 +    fair: t('timing_fair', 'Fair'),
 +    quiet: t('timing_quiet', 'Quiet'),
 +  };
-+  const sources: Record<TimingSource, string> = {
-+    real: t('timing_source_real', 'Real account data'),
-+    mixed: t('timing_source_mixed', 'Mixed'),
-+    heuristic: t('timing_source_heuristic', 'Initial heuristic'),
++  const confidences: Record<TimingConfidence, string> = {
++    low: t('timing_confidence_low', 'Low confidence'),
++    medium: t('timing_confidence_medium', 'Medium confidence'),
++    high: t('timing_confidence_high', 'High confidence'),
++  };
++  const references: Record<TimingReference['kind'], string> = {
++    community: t('timing_reference_community', 'Historical community index'),
++    heuristic: t('timing_reference_heuristic', 'General guidelines'),
 +  };
 +  const formats: Record<TimingFormat, string> = {
 +    image: t('timing_format_image', 'Single image'),
@@ -582,7 +643,8 @@ index 0000000..a9fc40b
 +  return {
 +    t,
 +    statuses,
-+    sources,
++    confidences,
++    references,
 +    formats,
 +    states,
 +    // a date in the timezone the composer uses
@@ -607,6 +669,7 @@ index 0000000..a9fc40b
 +      new Intl.DateTimeFormat(language(), { weekday, timeZone: 'UTC' }).format(
 +        Date.UTC(2024, 0, 1 + day)
 +      ),
++    number: (value: number) => new Intl.NumberFormat(language()).format(value),
 +    percent: (value: number) =>
 +      new Intl.NumberFormat(language(), {
 +        style: 'percent',
@@ -639,23 +702,44 @@ index 0000000..a9fc40b
 +        : `${minutes} min`;
 +    },
 +    // Europe/Paris -> Paris
-+    city: (timezone: string) =>
-+      (timezone.split('/').pop() || timezone).replace(/_/g, ' '),
++    city,
++    // "Sat 19:00 Paris · Sat 13:00 New York (−6 h)"
++    zones: (iso: string, timezone: string, second?: string) => {
++      const at = (zone: string) =>
++        `${new Intl.DateTimeFormat(language(), {
++          weekday: 'short',
++          hour: '2-digit',
++          minute: '2-digit',
++          timeZone: zone,
++        }).format(new Date(iso))} ${city(zone)}`;
++      if (!second) {
++        return at(timezone);
++      }
++      const gap = (wallTime(iso, second) - wallTime(iso, timezone)) / 3600000;
++      return `${at(timezone)} · ${at(second)} (${
++        gap < 0 ? '−' : '+'
++      }${Math.abs(gap)} h)`;
++    },
++    day: (date: string) =>
++      new Intl.DateTimeFormat(language(), {
++        dateStyle: 'medium',
++        timeZone: 'UTC',
++      }).format(new Date(date)),
 +  };
 +};
 diff --git a/apps/frontend/src/components/new-launch/timing.details.tsx b/apps/frontend/src/components/new-launch/timing.details.tsx
 new file mode 100644
-index 0000000..cf382ae
+index 0000000..174e919
 --- /dev/null
 +++ b/apps/frontend/src/components/new-launch/timing.details.tsx
-@@ -0,0 +1,453 @@
+@@ -0,0 +1,700 @@
 +'use client';
 +
 +import React, { FC, KeyboardEvent, useEffect, useRef, useState } from 'react';
 +import clsx from 'clsx';
 +import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 +import {
-+  SourceBadge,
++  ConfidenceBadge,
 +  StatusMark,
 +} from '@gitroom/frontend/components/new-launch/timing.badges';
 +import {
@@ -663,6 +747,7 @@ index 0000000..cf382ae
 +  TimingCell,
 +  TimingChannel,
 +  TimingFormat,
++  TimingView,
 +  useTimingAdvice,
 +  useTimingOverview,
 +  useTimingText,
@@ -672,7 +757,7 @@ index 0000000..cf382ae
 +const focusRing =
 +  'outline-none focus-visible:ring-2 focus-visible:ring-[#FC69FF]';
 +const select = clsx(
-+  'h-[36px] rounded-[8px] px-[8px] bg-btnSimple text-btnText text-[13px]',
++  'h-[36px] mobile:h-[44px] rounded-[8px] px-[8px] bg-btnSimple text-btnText text-[13px]',
 +  focusRing
 +);
 +
@@ -682,6 +767,133 @@ index 0000000..cf382ae
 +    8 + score * 0.92
 +  )}%, var(--new-table-header))`;
 +
++// no data is a texture, not a color of the scale
++const EMPTY =
++  'repeating-linear-gradient(135deg, var(--new-table-header) 0 3px, var(--new-border) 3px 5px)';
++const fill = (value: number | null) => (value === null ? EMPTY : shade(value));
++
++// phones: the days stay in view, and hide the cells passing under their gaps
++const sticky =
++  'mobile:sticky mobile:left-0 mobile:bg-newBgColorInner mobile:shadow-[0_0_0_2px_var(--new-bgColorInner)]';
++
++const signed = (value: number) =>
++  `${value < 0 ? '−' : '+'}${Math.abs(value)}`;
++
++// Where the score of an hour comes from: the reference and the account side by
++// side, never merged into one unexplained number
++const SlotParts: FC<{
++  cell: TimingCell;
++  advice: TimingAdvice;
++  className?: string;
++}> = ({ cell, advice, className }) => {
++  const text = useTimingText();
++  const { t } = text;
++  const { reference, account } = advice.layers;
++  return (
++    <div className={clsx('grid grid-cols-2 gap-[12px] text-[12px]', className)}>
++      <div>
++        <div className="text-textItemBlur">{text.references[reference.kind]}</div>
++        <div className="text-[14px] font-[600] tabular-nums">
++          {cell.community}/100
++        </div>
++        {!!cell.event && (
++          <div>
++            {cell.event === 'holiday'
++              ? t('timing_holiday', 'Public holiday, read as a Sunday')
++              : t('timing_season', 'Holiday period, halfway to a Sunday')}
++            : {signed(cell.calendar)}
++          </div>
++        )}
++        <div className="text-textItemBlur">
++          {reference.revised
++            ? `${t('timing_sources', 'Studies')}: ${
++                reference.sources.length
++              } · ${t('timing_revised', 'revised')} ${text.day(
++                reference.revised
++              )}`
++            : t('timing_no_study', 'Not a measurement')}
++        </div>
++        <div className="text-textItemBlur">
++          {t('timing_weight', 'Weight')}: {advice.priorPosts}
++        </div>
++      </div>
++      <div>
++        <div className="text-textItemBlur">
++          {t('timing_account', 'Your account, real results')}
++        </div>
++        <div className="text-[14px] font-[600] tabular-nums">
++          {cell.account === null
++            ? t('timing_no_data', 'No data')
++            : `${cell.account}/100`}
++          {cell.margin !== null && ` ± ${cell.margin}`}
++        </div>
++        <div>
++          {t('timing_posts', 'posts')}: {cell.n}
++        </div>
++        {cell.engagement !== null && (
++          <div>
++            {t('timing_engagement', 'average engagement')}:{' '}
++            {text.percent(cell.engagement)}
++          </div>
++        )}
++        <div className="text-textItemBlur">
++          {account.syncedAt
++            ? `${t('timing_synced', 'Synced')} ${text.ago(account.syncedAt)}`
++            : t('timing_never_synced', 'Never synced')}
++        </div>
++        <div className="text-textItemBlur">
++          {t('timing_weight', 'Weight')}: {text.number(cell.weight)}
++          {/* a value with no post in this very hour has to say where it is from */}
++          {cell.weight > 0 &&
++            ` (${
++              account.followersActivity
++                ? t(
++                    'timing_weight_activity',
++                    'neighbouring hours and followers online included'
++                  )
++                : t('timing_weight_neighbours', 'neighbouring hours included')
++            })`}
++        </div>
++      </div>
++    </div>
++  );
++};
++
++const ViewPicker: FC<{
++  view: TimingView;
++  views: Record<TimingView, string>;
++  onChange: (view: TimingView) => void;
++}> = ({ view, views, onChange }) => {
++  const { t } = useTimingText();
++  return (
++    <div
++      role="radiogroup"
++      aria-label={t('timing_view', 'What the heatmap shows')}
++      className="flex w-fit max-w-full mobile:w-full p-[3px] gap-[3px] rounded-[10px] border border-newBorder text-[13px]"
++    >
++      {(Object.keys(views) as TimingView[]).map((p) => (
++        <label
++          key={p}
++          className="relative mobile:flex-1 min-w-0 flex cursor-pointer"
++        >
++          {/* a real radio button: Tab, arrow keys and screen readers for free */}
++          <input
++            type="radio"
++            name="timing-view"
++            value={p}
++            checked={view === p}
++            onChange={() => onChange(p)}
++            className="peer absolute inset-0 opacity-0 cursor-pointer"
++          />
++          <span className="w-full min-h-[30px] mobile:min-h-[44px] px-[12px] mobile:px-[6px] rounded-[7px] flex items-center justify-center text-center leading-[1.2] text-textItemBlur peer-checked:bg-btnSimple peer-checked:text-btnText peer-checked:font-[600] peer-focus-visible:ring-2 peer-focus-visible:ring-[#FC69FF]">
++            {views[p]}
++          </span>
++        </label>
++      ))}
++    </div>
++  );
++};
++
 +const Heatmap: FC<{
 +  advice: TimingAdvice;
 +  secondTimezone?: string;
@@ -689,30 +901,51 @@ index 0000000..cf382ae
 +}> = ({ advice, secondTimezone, onUse }) => {
 +  const text = useTimingText();
 +  const { t } = text;
++  const [view, setView] = useState<TimingView>('score');
 +  // the cell the arrow keys start from, and the one under the pointer
 +  const [active, setActive] = useState<[number, number]>([0, 12]);
 +  const [shown, setShown] = useState<[number, number] | null>(null);
 +  const [picked, setPicked] = useState<[number, number] | null>(null);
 +  const grid = useRef<HTMLDivElement>(null);
++  const scroller = useRef<HTMLDivElement>(null);
++
++  const { reference, account } = advice.layers;
++  const views: Record<TimingView, string> = {
++    score: t('timing_view_score', 'Combined estimate'),
++    account: t('timing_view_account', 'My account (real)'),
++    community:
++      reference.kind === 'community'
++        ? t('timing_view_community', 'Community (historical)')
++        : text.references.heuristic,
++  };
++
++  // phones: the week is wider than the screen, start near the best hours
++  useEffect(() => {
++    const box = scroller.current;
++    if (box) {
++      box.scrollLeft = (box.scrollWidth - box.clientWidth) * 0.7;
++    }
++  }, []);
 +
 +  const hour = (h: number) => `${String(h).padStart(2, '0')}:00`;
++  const title = (day: number, h: number) =>
++    `${text.weekday(day, 'long')} ${hour(h)}–${hour((h + 1) % 24)}`;
++  // everything the tooltip shows, as a sentence
 +  const describe = (day: number, h: number, cell: TimingCell) =>
 +    [
-+      `${text.weekday(day, 'long')} ${hour(h)}–${hour((h + 1) % 24)}`,
-+      `${cell.score}/100, ${text.statuses[cell.status]}`,
-+      cell.n
-+        ? `${t('timing_posts', 'posts')}: ${cell.n}`
-+        : t('timing_no_post', 'no post in this slot yet'),
-+      cell.engagement !== null
-+        ? `${t('timing_engagement', 'average engagement')}: ${text.percent(
-+            cell.engagement
-+          )}`
-+        : '',
++      title(day, h),
++      `${views.score}: ${cell.score}/100, ${text.statuses[cell.status]}, ${
++        text.confidences[cell.confidence]
++      }`,
++      `${text.references[reference.kind]}: ${cell.community}/100`,
++      cell.event ? `${t('timing_calendar', 'Calendar')}: ${signed(cell.calendar)}` : '',
++      `${views.account}: ${
++        cell.account === null
++          ? t('timing_no_data', 'No data')
++          : `${cell.account}/100${cell.margin === null ? '' : ` ± ${cell.margin}`}`
++      }, ${t('timing_posts', 'posts')}: ${cell.n}`,
 +      secondTimezone && cell.start
-+        ? `${text.city(secondTimezone)}: ${text.time(
-+            cell.start,
-+            secondTimezone
-+          )}`
++        ? text.zones(cell.start, advice.timezone, secondTimezone)
 +        : '',
 +    ].filter(Boolean);
 +
@@ -738,67 +971,85 @@ index 0000000..cf382ae
 +  };
 +
 +  const tooltip = shown && advice.matrix[shown[0]][shown[1]];
-+  const choice = picked && advice.matrix[picked[0]][picked[1]];
++  // the hour chosen in the grid, the current one until then
++  const choice = picked ? advice.matrix[picked[0]][picked[1]] : advice.current;
 +
 +  return (
 +    <div className="flex flex-col gap-[10px]">
-+      <div className="relative" onMouseLeave={() => setShown(null)}>
-+        <div
-+          ref={grid}
-+          role="grid"
-+          aria-label={t(
-+            'timing_heatmap',
-+            'Score of every hour of the week, arrow keys to move'
++      <ViewPicker view={view} views={views} onChange={setView} />
++      {view === 'account' && !account.n && !account.followersActivity && (
++        <div className="text-[12px] text-textItemBlur">
++          {t(
++            'timing_account_empty',
++            'No usable post of this account yet: nothing to show, and nothing made up.'
 +          )}
-+          onKeyDown={move}
-+          className="grid gap-[2px] grid-cols-[34px_repeat(24,minmax(0,1fr))] text-[11px] text-textItemBlur"
-+        >
-+          <div role="row" className="contents">
-+            <div role="columnheader" />
-+            {HOURS.map((h) => (
-+              <div
-+                key={h}
-+                role="columnheader"
-+                aria-label={hour(h)}
-+                className="text-center tabular-nums"
-+              >
-+                {h % 3 === 0 ? h : ''}
-+              </div>
-+            ))}
-+          </div>
-+          {advice.matrix.map((cells, day) => (
-+            <div key={day} role="row" className="contents">
-+              <div role="rowheader" className="flex items-center">
-+                {text.weekday(day)}
-+              </div>
-+              {cells.map((cell, h) => (
-+                <div key={h} role="gridcell">
-+                  <button
-+                    type="button"
-+                    data-cell={`${day}-${h}`}
-+                    tabIndex={active[0] === day && active[1] === h ? 0 : -1}
-+                    aria-label={describe(day, h, cell).join('. ')}
-+                    aria-pressed={picked?.[0] === day && picked?.[1] === h}
-+                    onMouseEnter={() => setShown([day, h])}
-+                    onFocus={() => {
-+                      setActive([day, h]);
-+                      setShown([day, h]);
-+                    }}
-+                    onBlur={() => setShown(null)}
-+                    onClick={() => setPicked([day, h])}
-+                    style={{ background: shade(cell.score) }}
-+                    className={clsx(
-+                      'block w-full h-[24px] mobile:h-[28px] rounded-[3px] cursor-pointer',
-+                      focusRing,
-+                      picked?.[0] === day &&
-+                        picked?.[1] === h &&
-+                        'ring-2 ring-textColor'
-+                    )}
-+                  />
++        </div>
++      )}
++      <div className="relative" onMouseLeave={() => setShown(null)}>
++        {/* cells stay large enough for a finger: the grid scrolls on phones */}
++        <div ref={scroller} className="mobile:overflow-x-auto mobile:pb-[6px]">
++          <div
++            ref={grid}
++            role="grid"
++            aria-label={`${views[view]}. ${t(
++              'timing_heatmap',
++              'Score of every hour of the week, arrow keys to move'
++            )}`}
++            onKeyDown={move}
++            className="grid gap-[2px] grid-cols-[34px_repeat(24,minmax(0,1fr))] mobile:grid-cols-[34px_repeat(24,44px)] mobile:w-max text-[11px] text-textItemBlur"
++          >
++            <div role="row" className="contents">
++              <div role="columnheader" className={sticky} />
++              {HOURS.map((h) => (
++                <div
++                  key={h}
++                  role="columnheader"
++                  aria-label={hour(h)}
++                  className="text-center tabular-nums"
++                >
++                  <span className={clsx(h % 3 !== 0 && 'hidden mobile:inline')}>
++                    {h}
++                  </span>
 +                </div>
 +              ))}
 +            </div>
-+          ))}
++            {advice.matrix.map((cells, day) => (
++              <div key={day} role="row" className="contents">
++                <div
++                  role="rowheader"
++                  className={clsx('flex items-center', sticky)}
++                >
++                  {text.weekday(day)}
++                </div>
++                {cells.map((cell, h) => (
++                  <div key={h} role="gridcell">
++                    <button
++                      type="button"
++                      data-cell={`${day}-${h}`}
++                      tabIndex={active[0] === day && active[1] === h ? 0 : -1}
++                      aria-label={describe(day, h, cell).join('. ')}
++                      aria-pressed={picked?.[0] === day && picked?.[1] === h}
++                      onMouseEnter={() => setShown([day, h])}
++                      onFocus={() => {
++                        setActive([day, h]);
++                        setShown([day, h]);
++                      }}
++                      onBlur={() => setShown(null)}
++                      onClick={() => setPicked([day, h])}
++                      style={{ background: fill(cell[view]) }}
++                      className={clsx(
++                        'block w-full h-[24px] mobile:h-[44px] rounded-[3px] cursor-pointer',
++                        focusRing,
++                        picked?.[0] === day &&
++                          picked?.[1] === h &&
++                          'ring-2 ring-inset ring-textColor'
++                      )}
++                    />
++                  </div>
++                ))}
++              </div>
++            ))}
++          </div>
 +        </div>
 +        {shown && tooltip && (
 +          <div
@@ -812,13 +1063,32 @@ index 0000000..cf382ae
 +                ? { left: `${((shown[1] + 1) / 25) * 100}%` }
 +                : { right: `${((23 - shown[1]) / 25) * 100}%` }),
 +            }}
-+            className="absolute z-10 pointer-events-none w-max max-w-[240px] rounded-[8px] border border-newBorder bg-newBgColor text-textColor text-[12px] px-[10px] py-[8px] menu-shadow"
++            // on phones a tap opens the same details under the grid
++            className="mobile:hidden absolute z-10 pointer-events-none w-[360px] rounded-[8px] border border-newBorder bg-newBgColor text-textColor text-[12px] px-[12px] py-[10px] menu-shadow flex flex-col gap-[8px]"
 +          >
-+            {describe(shown[0], shown[1], tooltip).map((line, index) => (
-+              <div key={line} className={clsx(!index && 'font-[600]')}>
-+                {line}
++            <div className="font-[600]">{title(...shown)}</div>
++            <div className="flex items-center gap-[8px]">
++              <StatusMark status={tooltip.status} />
++              <span>
++                {views.score}{' '}
++                <span className="font-[600] tabular-nums">
++                  {tooltip.score}/100
++                </span>
++              </span>
++              <span className="text-textItemBlur">
++                {text.confidences[tooltip.confidence]}
++              </span>
++            </div>
++            <SlotParts
++              cell={tooltip}
++              advice={advice}
++              className="border-t border-newBorder pt-[8px]"
++            />
++            {secondTimezone && tooltip.start && (
++              <div className="text-textItemBlur">
++                {text.zones(tooltip.start, advice.timezone, secondTimezone)}
 +              </div>
-+            ))}
++            )}
 +          </div>
 +        )}
 +      </div>
@@ -831,21 +1101,98 @@ index 0000000..cf382ae
 +            background: `linear-gradient(to right, ${shade(0)}, ${shade(100)})`,
 +          }}
 +        />
-+        <span>{t('timing_legend_high', '100 best hour of the week')}</span>
++        <span>{t('timing_legend_high', '100 best')}</span>
++        {view === 'account' && (
++          <span className="flex items-center gap-[6px] ms-[8px]">
++            <span
++              aria-hidden="true"
++              className="h-[12px] w-[16px] rounded-[3px]"
++              style={{ background: EMPTY }}
++            />
++            {t('timing_no_data', 'No data')}
++          </span>
++        )}
 +        <span className="flex-1 text-end">
 +          {t('timing_hours_in', 'Hours of')} {text.city(advice.timezone)}
 +        </span>
 +      </div>
-+      {choice?.start && (
-+        <div className="flex flex-wrap items-center gap-[10px] text-[13px] text-textColor">
-+          <StatusMark status={choice.status} />
-+          <span className="flex-1">
-+            {text.date(choice.start)} · {choice.score}/100
-+          </span>
-+          <UseButton onClick={() => onUse(choice.start!)} />
++      {choice.start && (
++        <div
++          data-testid="timing-choice"
++          className="rounded-[8px] border border-newBorder p-[12px] flex flex-col gap-[10px] text-[13px] text-textColor"
++        >
++          <div className="flex flex-wrap items-center gap-[10px]">
++            <StatusMark status={choice.status} />
++            <span className="flex-1 min-w-[180px]">
++              <span className="font-[600]">
++                {picked ? text.date(choice.start) : t('timing_now', 'Now')}
++              </span>{' '}
++              · {text.statuses[choice.status]} {choice.score}/100
++              {secondTimezone && (
++                <span className="block text-[12px] text-textItemBlur">
++                  {text.zones(choice.start, advice.timezone, secondTimezone)}
++                </span>
++              )}
++            </span>
++            <ConfidenceBadge level={choice.confidence} n={choice.n} />
++            {picked && <UseButton onClick={() => onUse(choice.start!)} />}
++          </div>
++          <SlotParts cell={choice} advice={advice} />
 +        </div>
 +      )}
 +    </div>
++  );
++};
++
++// The studies behind the reference, always reachable from the numbers
++const Sources: FC<{ advice: TimingAdvice }> = ({ advice }) => {
++  const text = useTimingText();
++  const { t } = text;
++  const { reference } = advice.layers;
++  if (reference.kind !== 'community') {
++    return null;
++  }
++  return (
++    <details className="text-[12px] text-textItemBlur">
++      <summary
++        className={clsx(
++          'w-fit cursor-pointer rounded-[4px] text-textColor mobile:py-[13px]',
++          focusRing
++        )}
++      >
++        {t('timing_sources_title', 'Where the community index comes from')} (
++        {reference.period})
++      </summary>
++      <div className="mt-[8px] flex flex-col gap-[8px]">
++        <div>
++          {t(
++            'timing_sources_note',
++            'Averages of past posts, published by the studies below. Never the number of people connected right now, which Instagram does not give.'
++          )}{' '}
++          <span lang="fr">{reference.scope}</span>
++        </div>
++        <ul className="flex flex-col gap-[4px]">
++          {reference.sources.map((p) => (
++            <li key={`${p.name}${p.published}`}>
++              {p.url ? (
++                <a
++                  href={p.url}
++                  target="_blank"
++                  rel="noopener noreferrer"
++                  className={clsx('underline text-textColor rounded-[4px]', focusRing)}
++                >
++                  {p.name}
++                </a>
++              ) : (
++                <span className="text-textColor">{p.name}</span>
++              )}
++              {p.published && `, ${text.day(p.published)}`}
++              {p.sample && ` · ${p.sample}`}
++            </li>
++          ))}
++        </ul>
++      </div>
++    </details>
 +  );
 +};
 +
@@ -856,7 +1203,7 @@ index 0000000..cf382ae
 +      type="button"
 +      onClick={onClick}
 +      className={clsx(
-+        'shrink-0 h-[32px] px-[12px] rounded-[8px] text-[13px] font-[600] bg-btnPrimary text-white cursor-pointer',
++        'shrink-0 h-[32px] mobile:h-[44px] px-[12px] rounded-[8px] text-[13px] font-[600] bg-btnPrimary text-white cursor-pointer',
 +        focusRing
 +      )}
 +    >
@@ -913,9 +1260,9 @@ index 0000000..cf382ae
 +  const audiences = overview?.audiences || [];
 +  const shown = overview?.channels.find((p) => p.id === channel);
 +  const secondTimezone =
-+    advice && advice.audience !== advice.timezone
++    advice && ![advice.timezone, 'mix'].includes(advice.audience)
 +      ? advice.audience
-+      : audiences.find((p) => p !== advice?.timezone);
++      : audiences.find((p) => ![advice?.timezone, 'mix'].includes(p));
 +
 +  return (
 +    <div className="flex flex-col gap-[18px] whitespace-normal text-textColor">
@@ -955,7 +1302,9 @@ index 0000000..cf382ae
 +          >
 +            {audiences.map((p) => (
 +              <option key={p} value={p}>
-+                {t('timing_audience_of', 'Audience:')} {text.city(p)}
++                {p === 'mix'
++                  ? t('timing_audience_mix', 'All audiences, weighted')
++                  : `${t('timing_audience_of', 'Audience:')} ${text.city(p)}`}
 +              </option>
 +            ))}
 +          </select>
@@ -970,59 +1319,40 @@ index 0000000..cf382ae
 +        </div>
 +      ) : (
 +        <>
-+          <div className="flex flex-wrap items-center gap-[10px] text-[13px]">
-+            <StatusMark status={advice.current.status} />
-+            <span className="font-[600]">
-+              {t('timing_now', 'Now')}: {text.statuses[advice.current.status]}{' '}
-+              {advice.current.score}/100
-+            </span>
-+            <SourceBadge
-+              source={advice.confidence.source}
-+              n={advice.confidence.n}
-+            />
-+            {advice.averageEngagement !== null && (
-+              <span className="text-textItemBlur">
-+                {t('timing_engagement', 'average engagement')}:{' '}
-+                {text.percent(advice.averageEngagement)}
-+              </span>
-+            )}
-+          </div>
 +          <div className="text-[12px] text-textItemBlur">
-+            {advice.confidence.source === 'heuristic'
++            {advice.layers.account.n
 +              ? t(
-+                  'timing_explain_heuristic',
-+                  'Fewer than 5 usable posts: these scores are general benchmarks, not measurements of this account.'
-+                )
-+              : advice.confidence.source === 'mixed'
-+              ? t(
-+                  'timing_explain_mixed',
-+                  'Posts of this account, completed with general benchmarks until there are {{count}} of them.',
-+                  { count: advice.confidence.postsForReal }
++                  'timing_explain',
++                  'In every hour, the reference counts as {{prior}} posts and your own posts as themselves, recent ones more: the more you post, the more your results decide.',
++                  { prior: advice.priorPosts }
 +                )
 +              : t(
-+                  'timing_explain_real',
-+                  'Computed only from the posts of this account, recent ones count more.'
++                  'timing_explain_empty',
++                  'No usable post of this account yet: the combined estimate is the reference alone.'
 +                )}
-+            {format && advice.confidence.basis === 'channel' && (
++            {advice.averageEngagement !== null &&
++              ` n = ${advice.layers.account.n}, ${t('timing_engagement', 'average engagement')} ${text.percent(
++                advice.averageEngagement
++              )}.`}
++            {format && advice.layers.account.basis === 'channel' && (
 +              <>
 +                {' '}
 +                {t(
 +                  'timing_explain_format',
 +                  'Too few posts of this type: all types are used.'
 +                )}{' '}
-+                (n = {advice.confidence.formatPosts})
++                (n = {advice.layers.account.formatPosts})
 +              </>
 +            )}
-+            {advice.audience !== advice.timezone &&
-+              advice.confidence.source !== 'heuristic' && (
-+                <>
-+                  {' '}
-+                  {t(
-+                    'timing_explain_audience',
-+                    'The networks do not split results by country: the target audience only shifts the benchmarks.'
-+                  )}
-+                </>
-+              )}
++            {advice.audience !== advice.timezone && !!advice.layers.account.n && (
++              <>
++                {' '}
++                {t(
++                  'timing_explain_audience',
++                  'The networks do not split results by country: the target audience only shifts the reference.'
++                )}
++              </>
++            )}
 +          </div>
 +
 +          <Heatmap
@@ -1031,6 +1361,7 @@ index 0000000..cf382ae
 +            secondTimezone={secondTimezone}
 +            onUse={props.onUse}
 +          />
++          <Sources advice={advice} />
 +
 +          <div>
 +            <div className="text-[14px] font-[600] mb-[8px]">
@@ -1076,7 +1407,7 @@ index 0000000..cf382ae
 +          disabled={syncing}
 +          onClick={refresh}
 +          className={clsx(
-+            'h-[32px] px-[12px] rounded-[8px] text-[13px] font-[600] bg-btnSimple text-btnText disabled:opacity-50 cursor-pointer disabled:cursor-default',
++            'h-[32px] mobile:h-[44px] px-[12px] rounded-[8px] text-[13px] font-[600] bg-btnSimple text-btnText disabled:opacity-50 cursor-pointer disabled:cursor-default',
 +            focusRing
 +          )}
 +        >
@@ -1103,10 +1434,26 @@ index 0000000..cf382ae
 +  );
 +};
 diff --git a/libraries/react-shared-libraries/src/translation/locales/en/translation.json b/libraries/react-shared-libraries/src/translation/locales/en/translation.json
-index bb2d596..b11c808 100644
+index bb2d596..4582c86 100644
 --- a/libraries/react-shared-libraries/src/translation/locales/en/translation.json
 +++ b/libraries/react-shared-libraries/src/translation/locales/en/translation.json
-@@ -1195,5 +1195,59 @@
+@@ -630,7 +630,6 @@
+   "total_forks": "Total Forks",
+   "continue_with": "Continue With",
+   "email_address": "Email Address",
+-  "label_company": "Company",
+   "email_already_exists": "Email already exists",
+   "google": "Google",
+   "apple": "Apple",
+@@ -671,7 +670,6 @@
+   "add_provider_title": "Add Provider",
+   "profile_updated": "Profile updated",
+   "sets": "Sets",
+-  "email_address": "Email Address",
+   "invitation_link_sent": "Invitation link sent",
+   "could_not_send_invitation": "Could not send the invitation",
+   "invitation_email_failed_link_copied": "The invitation email could not be sent. The link was copied to your clipboard",
+@@ -1195,5 +1193,78 @@
    "save_and_close": "Save & close",
    "retry_save_and_close": "Try again & close",
    "discard_and_close": "Discard & close",
@@ -1115,9 +1462,6 @@ index bb2d596..b11c808 100644
 +  "timing_optimal": "Optimal",
 +  "timing_fair": "Fair",
 +  "timing_quiet": "Quiet",
-+  "timing_source_real": "Real account data",
-+  "timing_source_mixed": "Mixed",
-+  "timing_source_heuristic": "Initial heuristic",
 +  "timing_format_image": "Single image",
 +  "timing_format_carousel": "Series / carousel",
 +  "timing_format_video": "Short video",
@@ -1131,7 +1475,6 @@ index bb2d596..b11c808 100644
 +  "timing_state_rate_limited": "Rate limit, retried later",
 +  "timing_state_error": "Last sync failed",
 +  "timing_day_short": "d",
-+  "timing_source_heuristic_help": "Not enough posts of this account yet: general benchmarks, not measurements",
 +  "timing_title": "Best times to post",
 +  "timing_channel": "Channel",
 +  "timing_unavailable": "Best times unavailable for now",
@@ -1144,34 +1487,57 @@ index bb2d596..b11c808 100644
 +  "timing_use": "Use this slot",
 +  "timing_details": "Details",
 +  "timing_posts": "posts",
-+  "timing_no_post": "no post in this slot yet",
 +  "timing_engagement": "average engagement",
 +  "timing_heatmap": "Score of every hour of the week, arrow keys to move",
 +  "timing_legend_low": "0 quietest",
-+  "timing_legend_high": "100 best hour of the week",
++  "timing_legend_high": "100 best",
 +  "timing_hours_in": "Hours of",
 +  "timing_format": "Content type",
 +  "timing_format_all": "All types",
 +  "timing_audience": "Target audience",
 +  "timing_audience_of": "Audience:",
 +  "timing_now": "Now",
-+  "timing_explain_heuristic": "Fewer than 5 usable posts: these scores are general benchmarks, not measurements of this account.",
-+  "timing_explain_mixed": "Posts of this account, completed with general benchmarks until there are {{count}} of them.",
-+  "timing_explain_real": "Computed only from the posts of this account, recent ones count more.",
 +  "timing_explain_format": "Too few posts of this type: all types are used.",
-+  "timing_explain_audience": "The networks do not split results by country: the target audience only shifts the benchmarks.",
++  "timing_explain_audience": "The networks do not split results by country: the target audience only shifts the reference.",
 +  "timing_upcoming": "Best slots of the next 7 days",
 +  "timing_syncing": "Syncing…",
 +  "timing_synced": "Synced",
 +  "timing_never_synced": "Never synced",
 +  "timing_refresh_wait": "next refresh possible in",
-+  "timing_refresh": "Refresh"
++  "timing_refresh": "Refresh",
++  "timing_confidence_low": "Low confidence",
++  "timing_confidence_medium": "Medium confidence",
++  "timing_confidence_high": "High confidence",
++  "timing_confidence_help": "From the number of posts of this account around this hour, and how much their results vary",
++  "timing_reference_community": "Historical community index",
++  "timing_reference_heuristic": "General guidelines",
++  "timing_view": "What the heatmap shows",
++  "timing_view_score": "Combined estimate",
++  "timing_view_account": "My account (real)",
++  "timing_view_community": "Community (historical)",
++  "timing_account": "Your account, real results",
++  "timing_account_empty": "No usable post of this account yet: nothing to show, and nothing made up.",
++  "timing_no_data": "No data",
++  "timing_no_study": "Not a measurement",
++  "timing_calendar": "Calendar",
++  "timing_holiday": "Public holiday, read as a Sunday",
++  "timing_season": "Holiday period, halfway to a Sunday",
++  "timing_sources": "Studies",
++  "timing_revised": "revised",
++  "timing_weight": "Weight",
++  "timing_sources_title": "Where the community index comes from",
++  "timing_sources_note": "Averages of past posts, published by the studies below. Never the number of people connected right now, which Instagram does not give.",
++  "timing_audience_mix": "All audiences, weighted",
++  "timing_explain": "In every hour, the reference counts as {{prior}} posts and your own posts as themselves, recent ones more: the more you post, the more your results decide.",
++  "timing_explain_empty": "No usable post of this account yet: the combined estimate is the reference alone.",
++  "timing_weight_neighbours": "neighbouring hours included",
++  "timing_weight_activity": "neighbouring hours and followers online included"
  }
 diff --git a/libraries/react-shared-libraries/src/translation/locales/fr/translation.json b/libraries/react-shared-libraries/src/translation/locales/fr/translation.json
-index 0ab1525..35a5f95 100644
+index 0ab1525..36a0ae1 100644
 --- a/libraries/react-shared-libraries/src/translation/locales/fr/translation.json
 +++ b/libraries/react-shared-libraries/src/translation/locales/fr/translation.json
-@@ -1193,5 +1193,59 @@
+@@ -1193,5 +1193,78 @@
    "save_and_close": "Enregistrer et fermer",
    "retry_save_and_close": "Réessayer et fermer",
    "discard_and_close": "Abandonner et fermer",
@@ -1180,9 +1546,6 @@ index 0ab1525..35a5f95 100644
 +  "timing_optimal": "Optimal",
 +  "timing_fair": "Correct",
 +  "timing_quiet": "Calme",
-+  "timing_source_real": "Données compte réelles",
-+  "timing_source_mixed": "Mixte",
-+  "timing_source_heuristic": "Heuristique initiale",
 +  "timing_format_image": "Image unique",
 +  "timing_format_carousel": "Série / carrousel",
 +  "timing_format_video": "Vidéo courte / reel",
@@ -1196,7 +1559,6 @@ index 0ab1525..35a5f95 100644
 +  "timing_state_rate_limited": "Limite de débit, nouvel essai plus tard",
 +  "timing_state_error": "Dernière synchro en échec",
 +  "timing_day_short": "j",
-+  "timing_source_heuristic_help": "Pas encore assez de publications sur ce compte : repères généraux, pas des mesures",
 +  "timing_title": "Meilleurs horaires",
 +  "timing_channel": "Compte",
 +  "timing_unavailable": "Meilleurs horaires indisponibles pour le moment",
@@ -1209,26 +1571,49 @@ index 0ab1525..35a5f95 100644
 +  "timing_use": "Utiliser ce créneau",
 +  "timing_details": "Détails",
 +  "timing_posts": "publications",
-+  "timing_no_post": "aucune publication dans ce créneau",
 +  "timing_engagement": "engagement moyen",
 +  "timing_heatmap": "Score de chaque heure de la semaine, flèches pour se déplacer",
 +  "timing_legend_low": "0 le plus calme",
-+  "timing_legend_high": "100 la meilleure heure de la semaine",
++  "timing_legend_high": "100 le meilleur",
 +  "timing_hours_in": "Heures de",
 +  "timing_format": "Type de contenu",
 +  "timing_format_all": "Tous les types",
 +  "timing_audience": "Public visé",
 +  "timing_audience_of": "Public :",
 +  "timing_now": "Maintenant",
-+  "timing_explain_heuristic": "Moins de 5 publications exploitables : ces scores sont des repères généraux, pas des mesures de ce compte.",
-+  "timing_explain_mixed": "Publications de ce compte, complétées par des repères généraux tant qu’il y en a moins de {{count}}.",
-+  "timing_explain_real": "Calculé uniquement sur les publications de ce compte, les récentes comptent davantage.",
 +  "timing_explain_format": "Trop peu de publications de ce type : tous les types sont pris en compte.",
-+  "timing_explain_audience": "Les réseaux ne séparent pas les résultats par pays : le public visé ne décale que les repères généraux.",
++  "timing_explain_audience": "Les réseaux ne séparent pas les résultats par pays : le public visé ne décale que la référence.",
 +  "timing_upcoming": "Meilleurs créneaux des 7 prochains jours",
 +  "timing_syncing": "Synchro en cours…",
 +  "timing_synced": "Synchro",
 +  "timing_never_synced": "Jamais synchronisé",
 +  "timing_refresh_wait": "prochaine actualisation possible dans",
-+  "timing_refresh": "Actualiser"
++  "timing_refresh": "Actualiser",
++  "timing_confidence_low": "Confiance faible",
++  "timing_confidence_medium": "Confiance moyenne",
++  "timing_confidence_high": "Confiance élevée",
++  "timing_confidence_help": "D’après le nombre de publications de ce compte autour de cette heure, et la dispersion de leurs résultats",
++  "timing_reference_community": "Indice communautaire historique",
++  "timing_reference_heuristic": "Repères généraux",
++  "timing_view": "Ce que montre la grille",
++  "timing_view_score": "Estimation combinée",
++  "timing_view_account": "Mon compte (réel)",
++  "timing_view_community": "Communauté (historique)",
++  "timing_account": "Compte, résultats réels",
++  "timing_account_empty": "Pas encore de publication exploitable sur ce compte : rien à montrer, et rien d’inventé.",
++  "timing_no_data": "Pas de donnée",
++  "timing_no_study": "Ce n’est pas une mesure",
++  "timing_calendar": "Calendrier",
++  "timing_holiday": "Jour férié, lu comme un dimanche",
++  "timing_season": "Période de congés, à mi-chemin d’un dimanche",
++  "timing_sources": "Études",
++  "timing_revised": "révisé le",
++  "timing_weight": "Poids",
++  "timing_sources_title": "D’où vient l’indice communautaire",
++  "timing_sources_note": "Moyennes de publications passées, publiées par les études ci-dessous. Jamais le nombre de personnes connectées en ce moment, qu’Instagram ne donne pas.",
++  "timing_audience_mix": "Tous les publics, pondérés",
++  "timing_explain": "À chaque heure, la référence compte pour {{prior}} publications et celles du compte pour elles-mêmes, les récentes davantage : plus le compte publie, plus ses résultats décident.",
++  "timing_explain_empty": "Pas encore de publication exploitable sur ce compte : l’estimation combinée est la référence seule.",
++  "timing_weight_neighbours": "heures voisines comprises",
++  "timing_weight_activity": "heures voisines et présence des abonnés comprises"
  }

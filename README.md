@@ -93,11 +93,42 @@ selected channel, the next good slot, and a "Use this slot" button. A date you p
 yourself is only replaced after you confirm. "Details" opens the week as a heatmap,
 by channel, content type and target audience.
 
-Every score says where it comes from:
+Three layers, shown separately and never mixed up:
 
-- **Real account data**: at least 30 usable posts, no generic value involved.
-- **Mixed**: 5 to 29 posts, completed by general guidelines.
-- **Initial heuristic**: fewer than 5 posts, general guidelines only.
+- **Community (historical)**: an index of every hour of the week, computed from five
+  public studies (Iconosquare, Buffer, Sprout Social, Metricool, Hootsuite). A dated
+  file with its sources, `timing-advisor/data/benchmarks/instagram-photo-community.json`.
+  Nothing is read from Instagram for it, and it is never a number of people connected
+  now. The studies cover all kinds of Instagram accounts: none publishes figures for
+  photography alone. Other networks use general guidelines instead, named as such.
+- **My account (real)**: your own posts, and when your followers are online if
+  Instagram gives it (professional account, 100 followers). Hours without data are
+  hatched, not guessed.
+- **Calendar**: the time zones of your audiences, French public holidays (read as a
+  Sunday) and holiday periods (August, 24 December to 1 January: halfway). This is a
+  convention, not a measurement; it is shown apart, in points.
+
+The combined estimate can be checked by hand from the tooltip:
+
+```
+score = (P x (community + calendar) + N x account) / (P + N)
+```
+
+`P` is `TIMING_PRIOR_POSTS` (15). `N` is the weight of your posts around that hour:
+half as much every 60 days, less for neighbouring hours and other days. Because `N` is
+counted per hour, it grows slowly: about fifty posts over a year weigh 15 % at most.
+Lower `P` to let your account decide sooner. An average post of yours is given the
+average value of the reference at the hours you post, so that both use one scale.
+Confidence is low, medium or high from `N` and how much your results vary; the `±` is a
+95 % interval on your account's part, and is absent below three posts.
+
+To update the community index, no code and no restart:
+
+```
+node timing-advisor/scripts/benchmark.mjs check
+node timing-advisor/scripts/benchmark.mjs import study.csv --source "Study 2027" --period 2027
+node timing-advisor/scripts/benchmark.mjs --help     # CSV grid, JSON, or Meta export
+```
 
 `timing-advisor/` reads the statistics of your own channels through the official APIs
 (Instagram, Facebook, Pinterest, TikTok, YouTube, Reddit; not Threads or Tumblr),
@@ -131,7 +162,7 @@ memory. Editing `.env` or the Compose files never rebuilds it.
 
 - To update Postiz: change `POSTIZ_VERSION` in `postiz/Dockerfile` and the tag in
   `compose/core.yaml`. If a patch no longer applies, the build stops there.
-- To remove a change: delete its patch, raise the suffix of the tag (`…-3`), start.
+- To remove a change: delete its patch, raise the suffix of the tag (`…-4`), start.
 - To go back to an earlier version: `git checkout <commit>`, start. For a version
   that changed the database, restore the backup made before it.
 
